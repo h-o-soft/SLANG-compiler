@@ -183,7 +183,7 @@ DS  1
 ; HL=fnum DE=chr
 
 CALL LSXFCHECKNUM
-JP C,.fgetc1
+JP C,.fputc1
 ; return $FF
 LD HL,255
 RET
@@ -193,7 +193,9 @@ RET
 CALL LSXCALCFCB
 LD B,(HL)
 
-LD  DE,.fgetbuf
+LD  A,E
+LD  (.fputbuf),A
+LD  DE,.fputbuf
 LD  HL,1
 LD  C,$49 ; _WRITE
 PUSH IY
