@@ -591,7 +591,7 @@ RET
 .fl4
 OR	A
 JR	NZ,GETKY_FL5
-; LSX-Dodgers 1.62c: キーデータ直読み（バージョン不一致時はNOP×3に書き換え済み）
+; LSX-Dodgers 1.62c・1.63: キーデータ直読み（バージョン不一致時はNOP×3に書き換え済み）
 GETKY_PATCH:
 LD	A,($EE92)
 GETKY_FL5:
@@ -610,11 +610,12 @@ PUSH	HL
 ; _DOSVER (C=$6F) でバージョン取得
 LD	C,$6F
 CALL	$0005
-; DE = LSX-Dodgersバージョン (1.62c = $0162)
+; DE = LSX-Dodgersバージョン (1.62c = $0162、1.63 = $0163。$EE92 はどちらも同じ)
 LD	A,D
 CP	$01
 JR	NZ,.getky_nopatch
 LD	A,E
+AND	$FE			; $62・$63 → $62
 CP	$62
 JR	Z,.getky_patchdone
 .getky_nopatch:
