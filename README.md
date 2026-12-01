@@ -81,7 +81,7 @@ SLANGコンパイラの標準環境です。-Eオプションを指定しない�
 
 X1/turbo/ZやMZ-700/1500やPC-8801mkIISRでCP/M80やMSX-DOSのソフトを実行するためのOS [LSX-Dodgers](https://github.com/tablacus/LSX-Dodgers) 用になります。
 
-**LSX-Dodgers 1.62c が必要です。** ランタイムライブラリがLSX-Dodgers 1.62cの内部アドレスに依存しています（詳細は「LSX-Dodgersバージョン依存について」を参照）。
+**LSX-Dodgers 1.61a 以上が必要です。** ランタイムライブラリがLSX-Dodgersの作業領域を読み書きしています（詳細は「LSX-Dodgersバージョン依存について」を参照）。
 
 LSX-Dodgersにて安定して動作する環境です。一部を除き、MSX(2)、CP/M環境などでも動作すると思われます。
 
@@ -93,7 +93,7 @@ WIDTH関数は動作しません。
 
 lsx環境をベースとし、テキスト表示関連についてX1専用にカスタマイズした環境です。
 
-**LSX-Dodgers 1.62c が必要です。** lsx環境と同様、ランタイムがLSX-Dodgers 1.62cに依存しています。
+**LSX-Dodgers 1.61a 以上が必要です。** lsx環境と同様、ランタイムがLSX-Dodgersの作業領域を読み書きしています。
 
 WIDTH関数が正常に動作し、文字表示について高速化されます。
 
@@ -462,19 +462,21 @@ template の入手:
 
 # LSX-Dodgersバージョン依存について
 
-lsx環境およびx1環境のランタイムは **LSX-Dodgers 1.62c** の内部アドレスに依存しています。他のバージョンでは正常に動作しない可能性があります。
+lsx環境およびx1環境のランタイムは、LSX-Dodgers の作業領域を読み書きしています。**LSX-Dodgers 1.61a 以上**で動きます。
 
-依存箇所:
+作業領域は 256 バイト境界にあり、その上位バイトは `($0001)`（WBOOT の飛び先）の上位バイトと同じです（LSX-Dodgers の LDMAP.TXT）。作業領域の中の位置は 1.61a 以降の版と、X1・MZ-700/1500・PC-8801mkIISR・MSX の各機種で同じです。ランタイムは起動時に作業領域の番地を控え、そこからの位置で読み書きするので、版や機種で作業領域の番地が変わっても動きます（X1 版は 1.61c 以降 `$EE00`、1.61a・1.61b は `$F400`）。
 
-| ファイル | 内容 | 依存アドレス |
+読み書きしている所（位置は作業領域の先頭から）:
+
+| ファイル | 内容 | 位置 |
 |----------|------|-------------|
-| `runtime/liblsx_base.asm` | CTCベクタ初期化 | `$EEC0`（CTC0ベクタアドレス） |
-| `runtime/liblsx_base.asm` | INKEY(0)リアルタイムキー入力 | `$EE92`（キーデータ）。初回呼び出し時にバージョン判定し、1.62c・1.63以外では無効化 |
-| `runtime/libx1_print.asm` | テキストカーソルVRAMアドレス | `$EE8E`（`_TXADR`）。BDOS入力とVRAM直接出力のカーソル位置を同期 |
-| `runtime/libx1_print.asm` | WIDTH 40/80切替時のワーク同期 | `$EEB1`（`_WIDTH`）、`$EEBC`（`_WIDTH_MINUS`）、`$EEBA`（`_PAGE_MINUS`） |
-| `runtime/libx1_psg.asm` | PSG再生ライブラリ | LSX-Dodgers内部のCTCアドレス |
+| `runtime/liblsx_base.asm` | CTCベクタ初期化 | `+$C0`（CTC0） |
+| `runtime/liblsx_base.asm` | INKEY(0)リアルタイムキー入力 | `+$92`（`_KEYD`、押しているキー）。初回呼び出し時に `_DOSVER` で LSX-Dodgers かどうかを見て、LSX-Dodgers でなければ読まない。MSX 版の LSX-Dodgers はここを書かないので、押しっぱなしは効かない |
+| `runtime/libx1_print.asm` | テキストカーソルVRAMアドレス | `+$8E`（`_TXADR`）。BDOS入力とVRAM直接出力のカーソル位置を同期 |
+| `runtime/libx1_print.asm` | WIDTH 40/80切替時のワーク同期 | `+$B0`〜（`CRTCD`。`_WIDTH`・`_PAGE_MINUS`・`_WIDTH_MINUS` など）、`+$97`（行数） |
+| `runtime/libx1_base.asm`・`runtime/libx1_psg.asm` | CTCのポート（PSG再生ライブラリなど） | `+$8C`（`_CTC`） |
 
-LSX-Dodgers 1.62c は [LSX-Dodgersのリリースページ](https://github.com/tablacus/LSX-Dodgers) から入手できます。
+LSX-Dodgers は [LSX-Dodgersのリリースページ](https://github.com/tablacus/LSX-Dodgers) から入手できます。
 
 # 更新履歴
 

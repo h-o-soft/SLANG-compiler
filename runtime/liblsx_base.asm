@@ -16,10 +16,17 @@ LDIR
 ; WBOOTBK は WORK の中にあるので、0 にした後で控える
 LD HL,($0001)
 LD (WBOOTBK),HL
+; LSX-Dodgers の作業領域は 256 バイト境界にあり、($0001) (WBOOT の飛び先) の上位バイトがその上位
+; (LSX-Dodgers の LDMAP.TXT)。作業領域の中の位置は版・機種によらないので、作業領域の番地を控えて
+; そこからの位置で読む。($0001) は sGETL などが一時的に書き換えるので、ここで 1 回だけ控える
+LD L,0
+LD (LSXWORK),HL
 
 <<CALLINITIALIZER>>
 
-LD HL,EEC0H   ; LSX-Dodgers 1.62c
+; CTC の割り込みベクター (LSX-Dodgers の CTC0、作業領域の +$C0)
+LD HL,(LSXWORK)
+LD L,$C0
 LD (_CTCVEC),HL
 
 LD IY,__IYWORK
@@ -591,9 +598,12 @@ RET
 .fl4
 OR	A
 JR	NZ,GETKY_FL5
-; LSX-Dodgers 1.62c・1.63: キーデータ直読み（バージョン不一致時はNOP×3に書き換え済み）
+; LSX-Dodgers の押しているキー (_KEYD) の直読み。GETKY_DOINIT が LSX-Dodgers のときだけ
+; LD A,(nn) に書き換える。それまで (と LSX-Dodgers でないとき) は NOP×3 で、A = 0 のまま
 GETKY_PATCH:
-LD	A,($EE92)
+NOP
+NOP
+NOP
 GETKY_FL5:
 AND	A
 RET
@@ -602,29 +612,30 @@ RET
 ; @name GETKY_DOINIT
 ; @resident shared
 ; @param_count 0
-; @calls LSXCALLS
-; sGETKY初回: LSX-Dodgersバージョン判定＋自己書き換え
+; @calls LSXCALLS,sWORK
+; sGETKY初回: LSX-Dodgers なら、押しているキー (_KEYD) の直読みを GETKY_PATCH に書く。
+; _KEYD は作業領域の +$92 (版・機種によらない。MSX 版の LSX-Dodgers は書かないので 0 のまま)
 PUSH	BC
 PUSH	DE
 PUSH	HL
-; _DOSVER (C=$6F) でバージョン取得
+; _DOSVER (C=$6F)。LSX-Dodgers は BC = $011D (MSX 版は $001D) を返す
+; (MSX-DOS2 は B が 2 以上、MSX-DOS1・CP/M は C が $1D にならない)
 LD	C,$6F
 CALL	$0005
-; DE = LSX-Dodgersバージョン (1.62c = $0162、1.63 = $0163。$EE92 はどちらも同じ)
-LD	A,D
-CP	$01
-JR	NZ,.getky_nopatch
-LD	A,E
-AND	$FE			; $62・$63 → $62
-CP	$62
-JR	Z,.getky_patchdone
-.getky_nopatch:
-; バージョン不一致: LD A,(nn) → NOP×3 に書き換え
-XOR	A
-LD	(GETKY_PATCH),A		; $3A(LD A,(nn)) → $00(NOP)
-LD	(GETKY_PATCH+1),A	; → NOP
-LD	(GETKY_PATCH+2),A	; → NOP
-.getky_patchdone:
+LD	A,C
+CP	$1D
+JR	NZ,.getky_done
+LD	A,B
+CP	2
+JR	NC,.getky_done
+; LSX-Dodgers: NOP×3 → LD A,(作業領域+$92)
+LD	A,$3A			; LD A,(nn)
+LD	(GETKY_PATCH),A
+LD	A,$92
+LD	(GETKY_PATCH+1),A
+LD	A,(LSXWORK+1)
+LD	(GETKY_PATCH+2),A
+.getky_done:
 ; 初期化コード自体を無効化: JP → NOP×3
 XOR	A
 LD	(GETKY_INIT),A
@@ -844,5 +855,5 @@ RET
 ; @name sWORK
 ; @resident shared
 ; @param_count 0
-; @works sCRTCD:1,sXYADR:2,sKBFAD:128,sKBFAD0:1,sKBFAD1:1,sKBFADX:81,sPRBF:80,sSUBPS:2,sSUBBF:256,sSPBK:2,WBOOTBK:2,_CTCVEC:2
+; @works sCRTCD:1,sXYADR:2,sKBFAD:128,sKBFAD0:1,sKBFAD1:1,sKBFADX:81,sPRBF:80,sSUBPS:2,sSUBBF:256,sSPBK:2,WBOOTBK:2,_CTCVEC:2,LSXWORK:2,LSXCTC:2
 

@@ -89,12 +89,17 @@ RET
 ; @param_count 0
 ; @calls SEARCHCTC
 ; CTC port (= _CTC convention、 SEARCHCTC が +2 した値) を return、 unavailable で 0
-; - OS_TYPE == 0 (lsx/x1): LSX-Dodgers 1.62c の _CTC 固定 addr $EE8C
+; - OS_TYPE == 0 (lsx/x1): LSX-Dodgers の _CTC (作業領域の +$8C。版によらない)
 ; - OS_TYPE == 1 (sosx1):  SLANGINIT で SEARCHCTC 済、 _CTC namespace
 ; - OS_TYPE == 4 (x1native): 本 helper 内で SEARCHCTC、 _CTC namespace
 ; 注: @calls SEARCHCTC は x1native branch 専用、 他 env では未参照 (= ghost dependency)
 #IF NAME_SPACE_DEFAULT.OS_TYPE == 0
-LD HL,($EE8C)
+LD HL,(NAME_SPACE_DEFAULT.LSXWORK)
+LD L,$8C
+LD A,(HL)
+INC HL
+LD H,(HL)
+LD L,A
 #ELIF NAME_SPACE_DEFAULT.OS_TYPE == 1
 LD HL,(NAME_SPACE_DEFAULT._CTC)
 #ELIF NAME_SPACE_DEFAULT.OS_TYPE == 4

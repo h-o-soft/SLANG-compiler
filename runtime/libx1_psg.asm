@@ -696,10 +696,17 @@ SOUNDDRV_INIT:
 
     _CTCVEC EQU NAME_SPACE_DEFAULT._CTCVEC
 #IF NAME_SPACE_DEFAULT.OS_TYPE == 0
-    ; LSX-Dodgers 1.62c
-    _CTC  EQU   EE8Ch
+    ; LSX-Dodgers: _CTC は作業領域の +$8C (版によらない)。LSXCTC に写して使う
+    _CTC  EQU   NAME_SPACE_DEFAULT.LSXCTC
 
-    LD BC,(_CTC)
+    PUSH HL
+    LD HL,(NAME_SPACE_DEFAULT.LSXWORK)
+    LD L,$8C
+    LD C,(HL)
+    INC HL
+    LD B,(HL)
+    POP HL
+    LD (_CTC),BC
     LD A,C
     OR B
     JP Z,NOCTC

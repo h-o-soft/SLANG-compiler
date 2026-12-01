@@ -59,11 +59,11 @@ POP	BC
 ; _WIDTH_MINUS ($+$BC), WK1FD0 ($+$BF) が一括更新され、プログラム終了後
 ; に LSX がプロンプト再描画で CRTC を再設定しても画面が崩れない
 ; (refs/MODE.ASM X1 パスと同じ考え方)。
-; LSX 基底は WBOOT の JP 先アドレス ($0001 のワード) から動的に取得する。
+; LSX 基底 (作業領域) は、起動時に ($0001) (WBOOT の JP 先) から控えた LSXWORK から取る。
 ; ※ 本実装は LSX_HEIGHT を 25 に固定して運用する (X1 CRTC が 25 行表示
 ;   なので物理画面を使い切れる形)。LSX デフォルト (24) から 25 に書き換え
 ;   られるので、WIDTH 呼出し以降 LSX 内部の HEIGHT も 25 になる点に注意。
-LD	HL,($0001)		; HL = WBOOT の JP 先 (= LSX 基底 + 微小オフセット)
+LD	HL,(LSXWORK)		; HL = LSX 基底 (作業領域)
 LD	L,$B0			; HL = LSX_base + $B0 (CRTCD 先頭)
 EX	DE,HL			; DE = dest (LSX CRTCD)
 LD	HL,_CRTCD		; HL = source (ローカル 16 byte)
@@ -73,7 +73,7 @@ LDIR
 ; LSX の _HEIGHT ($+$97) を 25 に書き込む。
 ; テンプレート側の _PAGE_MINUS = -WIDTH*25 と整合が取れ、LSX が 25 行目も
 ; 使い切るようになる。
-LD	HL,($0001)
+LD	HL,(LSXWORK)
 LD	L,$97
 LD	(HL),25
 
@@ -88,8 +88,12 @@ RET
 ; @name CTRL0B
 ; @resident shared
 ; @calls sWORK,X1WORK
+LD	HL,(LSXWORK)
+LD	L,_TXADR
+LD	(HL),0
+INC	HL
+LD	(HL),0
 LD	HL,0
-LD	(_TXADR),HL
 RET
 
 
@@ -98,7 +102,11 @@ RET
 ; @calls CTRL0B,sWORK,X1WORK
 CALL	CTRL0B
 CTRL06:
-LD	BC,(_TXADR)
+LD	HL,(LSXWORK)
+LD	L,_TXADR
+LD	C,(HL)
+INC	HL
+LD	B,(HL)
 .C1AX1
 LD	A,B
 OR	038H
@@ -144,7 +152,13 @@ LD H,E
 PUSH	BC
 PUSH	HL
 CALL	AT_VRCALC
-LD	(_TXADR),HL
+LD	B,H
+LD	C,L
+LD	HL,(LSXWORK)
+LD	L,_TXADR
+LD	(HL),C
+INC	HL
+LD	(HL),B
 POP	HL
 POP	BC
 RET
@@ -192,7 +206,12 @@ CP	41
 JR	C,.tattr_lim
 LD	BC,2000			; 80 桁: 有効 offset 0-1999
 .tattr_lim
-LD	HL,(_TXADR)		; 現在のカーソル offset (読むだけ、書き戻さない)
+LD	HL,(LSXWORK)		; 現在のカーソル offset (読むだけ、書き戻さない)
+LD	L,_TXADR
+LD	A,(HL)
+INC	HL
+LD	H,(HL)
+LD	L,A
 AND	A
 SBC	HL,BC
 JR	NC,.tattr_ng		; offset >= limit → 表示範囲外
@@ -328,7 +347,7 @@ CALL SASC
 ; @name PRT
 ; @resident shared
 ; @param_count 1
-; @calls X1WORK,CTRL0D
+; @calls sWORK,X1WORK,CTRL0D
 PUSH DE
 PUSH BC
 PUSH HL
@@ -338,7 +357,11 @@ JR C,PRT_CTRL
 
 ; PRINT ANK
 LD	E,A
-LD	BC,(_TXADR)
+LD	HL,(LSXWORK)
+LD	L,_TXADR
+LD	C,(HL)
+INC	HL
+LD	B,(HL)
 LD	A,B
 OR	038H
 LD	B,A
@@ -349,7 +372,11 @@ LD A,B
 AND 007H
 LD B,A
 INC BC
-LD	(_TXADR),BC
+LD	HL,(LSXWORK)
+LD	L,_TXADR
+LD	(HL),C
+INC	HL
+LD	(HL),B
 LD	A,E
 
 PRT_END:
@@ -377,7 +404,7 @@ DS  4
 ; @resident shared
 ; @calls LSXCALLS
 ; BDOSにCR+LFを送りLSX-Dodgersに改行・スクロールを委譲
-; _TXADR($EE8E)はLSX-Dodgersと共有しているため自動的に同期される
+; _TXADR (LSX-Dodgers の作業領域の +$8E) は LSX-Dodgers と共有しているため自動的に同期される
 PUSH DE
 LD E,$0D
 LD C,$06
@@ -392,8 +419,14 @@ RET
 
 ; @name CSR
 ; @resident shared
+; @calls sWORK
 _POS:
-LD	HL,(_TXADR)
+LD	HL,(LSXWORK)
+LD	L,_TXADR
+LD	A,(HL)
+INC	HL
+LD	H,(HL)
+LD	L,A
 PUSH	BC
 LD	BC,(_CRTCD+12)
 XOR	A
@@ -548,7 +581,7 @@ RET
 ; @name X1WORK
 ; @resident shared
 ; LSX-Dodgers 1.62c ワーク共有
-_TXADR		EQU	$EE8E	; テキストカーソルVRAMアドレス
+_TXADR		EQU	$8E	; テキストカーソルVRAMアドレス (LSX-Dodgers の作業領域 LSXWORK の中の位置。版によらない)
 ; CRTCD 関連 (_WIDTH / _PAGE_MINUS / _WIDTH_MINUS / WK1FD0) は WIDTH 内で
 ; LSX_base + $B0 へ 16 byte LDIR することで同期するため、個別 EQU は不要。
 
