@@ -574,6 +574,10 @@ RET
 ; @name MEMCPY
 ; @resident shared
 ; hl = dst, de = source, bc = size
+; size = 0 は何もしない (LDIR は BC = 0 を 65536 と見る)
+ld a,b
+or c
+ret z
 ex de,hl
 ldir
 ret
@@ -582,21 +586,21 @@ ret
 ; @name MEMSET
 ; @resident shared
 ; hl = addr, de = value, bc = count
-push bc
-push de
+; count = 0 は何もしない。1 は 1 バイトだけ書く (LDIR は BC = 0 を 65536 と見る)
+ld a,b
+or c
+ret z
+; value to (addr)
+ld (hl),e
+dec bc
+ld a,b
+or c
+ret z
 
+; (addr) を (addr+1) 以降に写して埋める
 ld e,l
 ld d,h
 inc de
-
-; value to (addr)
-pop bc
-ld (hl),c
-
-; pop count
-pop bc
-dec bc
-
 ldir
 ret
 
