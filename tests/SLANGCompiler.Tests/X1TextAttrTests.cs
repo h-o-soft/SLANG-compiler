@@ -148,8 +148,18 @@ public class X1TextAttrTests
     {
         var lines = CodeLines(LoadTattr("libx1_print.asm"));
 
-        // LSX と共有する _TXADR は論理 VRAM offset そのものなので変換不要
-        Assert.Contains(lines, l => Regex.IsMatch(l, @"^LD\s+HL\s*,\s*\(_TXADR\)$", RegexOptions.IgnoreCase));
+        // LSX と共有する _TXADR は論理 VRAM offset そのものなので変換不要。
+        // _TXADR は LSX-Dodgers の作業領域の中の位置なので、起動時に控えた LSXWORK から読む
+        // (LD HL,(LSXWORK) / LD L,_TXADR / LD A,(HL) / INC HL / LD H,(HL) / LD L,A)
+        var at = Array.FindIndex(lines, l => Regex.IsMatch(l, @"^LD\s+HL\s*,\s*\(LSXWORK\)$", RegexOptions.IgnoreCase));
+        Assert.True(at >= 0, "TATTR が LSXWORK から読んでいない");
+        Assert.Matches(@"^LD\s+L\s*,\s*_TXADR$", lines[at + 1]);
+        Assert.Matches(@"^LD\s+A\s*,\s*\(HL\)$", lines[at + 2]);
+        Assert.Matches(@"^INC\s+HL$", lines[at + 3]);
+        Assert.Matches(@"^LD\s+H\s*,\s*\(HL\)$", lines[at + 4]);
+        Assert.Matches(@"^LD\s+L\s*,\s*A$", lines[at + 5]);
+        // 作業領域の固定の番地 ($EE8E) や、_TXADR をそのまま番地として読む形は使わない
+        Assert.DoesNotContain(lines, l => Regex.IsMatch(l, @"\(_TXADR\)|\$EE8E", RegexOptions.IgnoreCase));
         // 幅は X1WORK の AT_WIDTH (= 初期値付きコード領域、WIDTH() 未呼出でも 80 で有効)
         Assert.Contains(lines, l => Regex.IsMatch(l, @"^LD\s+A\s*,\s*\(AT_WIDTH\)$", RegexOptions.IgnoreCase));
         Assert.Contains("sWORK", LoadTattr("libx1_print.asm").Dependencies);
