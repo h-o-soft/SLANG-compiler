@@ -783,6 +783,127 @@ DB %10000111
 .dmaProgramLength EQU $ - .dmaProgram
 
 
+; @name DMA_COPY
+; @requires next
+; @resident shared
+; @param_count 3
+; @calls ZXN_DMAGO
+; HL = 先、DE = 元、BC = 長さ。zxnDMA で長さバイトを写す。長さ 0、または元か先の範囲が FFFFH を
+; 越えるときは何もしない。64K の番地で重なっていて先が元より後ろなら、後ろから写す
+; (同じページを 2 つの MMU スロットに写したときの重なりは見ない)
+LD A,B
+OR C
+RET Z
+DEC BC
+PUSH HL
+ADD HL,BC
+POP HL
+RET C
+EX DE,HL
+PUSH HL
+ADD HL,BC
+POP HL
+RET C
+; HL = 元、DE = 先、BC = 長さ - 1
+PUSH DE
+PUSH HL
+EX DE,HL
+OR A
+SBC HL,DE
+JR C,.forward
+; 先 >= 元: 先 - 元 <= 長さ - 1 なら重なっている
+EX DE,HL
+LD H,B
+LD L,C
+SBC HL,DE
+JR C,.forward
+POP HL
+ADD HL,BC
+POP DE
+EX DE,HL
+ADD HL,BC
+EX DE,HL
+LD A,%01000100              ; WR1: A はメモリ、減る、タイミングが続く
+JR .go
+.forward
+POP HL
+POP DE
+LD A,%01010100              ; WR1: A はメモリ、増える、タイミングが続く
+.go
+INC BC
+JP ZXN_DMAGO
+
+
+; @name DMA_FILL
+; @requires next
+; @resident shared
+; @param_count 3
+; @calls ZXN_DMAGO
+; HL = 所、E = 値、BC = 長さ。zxnDMA で長さバイトを値で埋める。長さ 0、または範囲が FFFFH を
+; 越えるときは何もしない
+LD A,B
+OR C
+RET Z
+LD A,E
+LD (.value),A
+DEC BC
+PUSH HL
+ADD HL,BC
+POP DE
+RET C
+INC BC
+LD HL,.value
+LD A,%01100100              ; WR1: A はメモリ、固定、タイミングが続く
+JP ZXN_DMAGO
+.value
+DB 0
+
+
+; @name ZXN_DMAGO
+; @requires next
+; @resident shared
+; DMA_COPY・DMA_FILL から。HL = A (元) の番地、DE = B (先) の番地、BC = 長さ (1 以上)、
+; A = WR1 (A の番地の動き)。B の動きは A と同じ (A が固定なら増える)。リセットしてから
+; メモリからメモリへ連続で写す (前のプリスケーラ・サイクルの長さは残さない)。戻ったときには
+; 転送は済んでいる。AF・BC・HL が変わる
+LD (.source),HL
+LD (.dest),DE
+LD (.length),BC
+LD (.wr1),A
+AND $F0
+BIT 5,A
+JR Z,.port_b
+LD A,%01010000              ; A が固定 (埋める) なら B は増える
+.port_b
+LD (.wr2),A
+LD HL,.program
+LD B,.programLength
+LD C,$6B
+OTIR
+RET
+.program
+DB %10000011                ; WR6 DISABLE
+DB %11000011                ; WR6 RESET (タイミングとプリスケーラも戻る)
+DB %01111101                ; WR0 A→B、A の番地と長さが続く
+.source
+DW 0
+.length
+DW 0
+.wr1
+DB 0
+DB %00000010                ; A のタイミング: 2 サイクル
+.wr2
+DB 0
+DB %00000010                ; B のタイミング: 2 サイクル (プリスケーラは続かない)
+DB %10101101                ; WR4 連続、B の番地が続く
+.dest
+DW 0
+DB %10000010                ; WR5 終わりで止まる
+DB %11001111                ; WR6 LOAD
+DB %10000111                ; WR6 ENABLE
+.programLength EQU $ - .program
+
+
 ; @name SPR_VISIBLE
 ; @requires next
 ; @resident shared
