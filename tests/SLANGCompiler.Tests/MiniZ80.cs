@@ -16,6 +16,12 @@ internal sealed class MiniZ80
     public int A, B, C, D, E, H, L, SP;
     public bool Z, Cy;
 
+    /// <summary>
+    /// CALL の飛び先を受け取って、呼ばれた先の働きをまねる (レジスターを書き換える)。
+    /// 扱えない飛び先なら false (試験を落とす)
+    /// </summary>
+    public Func<string, MiniZ80, bool>? OnCall { get; init; }
+
     /// <summary>本体の中のデータのラベル (`.value` など) に割り当てる番地の始まり。試すメモリーの範囲と重ねない</summary>
     public int LabelBase { get; init; } = 0x0100;
 
@@ -176,12 +182,21 @@ internal sealed class MiniZ80
                         var target = args[^1];
                         if (args.Length == 2 && !Cond(args[0])) break;
                         if (labels.TryGetValue(target, out var to)) { pc = to; break; }
-                        Assert.True(op == "jp" && args.Length == 1, $"本体の外への条件つき・JR の飛び先: {line}");
-                        Assert.True(SP == sp0, $"JP {target} のとき SP が ${SP:X4} (呼んだときは ${sp0:X4})");
+                        Assert.True(args.Length == 1, $"本体の外への条件つきの飛び先: {line}");
+                        Assert.True(SP == sp0, $"{op.ToUpperInvariant()} {target} のとき SP が ${SP:X4} (呼んだときは ${sp0:X4})");
                         return target;
                     }
                 case "ld" when args.Length == 2:
                     Ld(args[0], args[1], line);
+                    break;
+                case "call" when args.Length == 1:
+                    Assert.True(OnCall != null && OnCall(args[0], this), $"扱えない CALL: {line}");
+                    break;
+                case "cp" when args.Length == 1 && Num(args[0]) is int cpv:
+                    Z = A == cpv; Cy = A < cpv;
+                    break;
+                case "xor" when arg == "a":
+                    A = 0; Z = true; Cy = false;
                     break;
                 case "or" when args.Length == 1 && IsReg8(args[0]):
                     A = (A | Get8(args[0])) & 0xFF; Z = A == 0; Cy = false;
@@ -242,14 +257,13 @@ internal sealed class MiniZ80
 
     private void Ld(string dst, string src, string line)
     {
-        // ld (ラベル),r / ld (ラベル),rr
-        var mDst = Regex.Match(dst, @"^\((\.[\w.]+)\)$");
-        if (mDst.Success)
+        // ld (ラベル[+n]),a / ld (ラベル[+n]),rr / ld a,(ラベル[+n])
+        if (LabelRef(dst) is int a)
         {
-            var a = LabelAddress(mDst.Groups[1].Value);
             if (src == "a") { _m[a] = (byte)A; return; }
             if (IsReg16(src)) { var v = Get16(src); _m[a] = (byte)v; _m[(a + 1) & 0xFFFF] = (byte)(v >> 8); return; }
         }
+        if (dst == "a" && LabelRef(src) is int sa) { A = _m[sa]; return; }
         if (IsReg8(dst) && IsReg8(src)) { Set8(dst, Get8(src)); return; }
         if (IsReg8(dst) && dst != "(hl)" && Num(src) is int n8) { Set8(dst, n8); return; }
         if (IsReg16(dst) && Num(src) is int n16) { Set16(dst, n16); return; }
@@ -257,5 +271,14 @@ internal sealed class MiniZ80
         // ld b,.length など、EQU で決まる 8 ビットの値。ここでは中身を使わない (OTIR で止める) ので 0 にしておく
         if (IsReg8(dst) && dst != "(hl)" && src.StartsWith('.')) { Set8(dst, 0); return; }
         throw new Xunit.Sdk.XunitException($"知らない命令: {line}");
+    }
+
+    /// <summary>`(ラベル)` か `(ラベル+n)` ならその番地。レジスターの `(hl)` などは null</summary>
+    private int? LabelRef(string s)
+    {
+        var m = Regex.Match(s, @"^\(([a-z_.][\w.]*)(?:\+(\d+))?\)$");
+        if (!m.Success || m.Groups[1].Value is "hl" or "de" or "bc" or "sp" or "ix" or "iy") return null;
+        var off = m.Groups[2].Success ? int.Parse(m.Groups[2].Value) : 0;
+        return (LabelAddress(m.Groups[1].Value) + off) & 0xFFFF;
     }
 }
