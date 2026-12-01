@@ -140,11 +140,12 @@ internal sealed class MiniZ80
     /// </summary>
     public string? Run(List<string> body)
     {
+        // ラベルは「. で始まる (ローカル)」か「: で終わる」形だけ。1 語の命令 (CPL・SCF など) をラベルと取り違えない
         var labels = new Dictionary<string, int>();
         for (var i = 0; i < body.Count; i++)
         {
-            var m = Regex.Match(body[i], @"^(\.?[a-z_][\w.]*):?$");
-            if (m.Success && !IsMnemonic(m.Groups[1].Value)) labels[m.Groups[1].Value] = i;
+            var m = Regex.Match(body[i], @"^(?:(\.[a-z_][\w.]*):?|([a-z_][\w.]*):)$");
+            if (m.Success) labels[m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value] = i;
         }
         var sp0 = SP;
         var steps = 0;
@@ -238,8 +239,6 @@ internal sealed class MiniZ80
         }
         throw new Xunit.Sdk.XunitException("RET に来ないまま終わった");
     }
-
-    private static bool IsMnemonic(string s) => s is "ret" or "ldir" or "otir" or "nop" or "exx" or "di" or "ei";
 
     private void Ld(string dst, string src, string line)
     {
