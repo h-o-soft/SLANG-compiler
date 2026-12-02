@@ -1297,6 +1297,9 @@ JP !VSYNC_PROC
 PUSH BC
 PUSH DE
 LD A,I                      ; P/V = IFF2
+JP PE,.ion
+LD A,I                      ; NMOS の Z80 は、LD A,I の間に割り込みを受けると P/V を 0 と読むので、もう一度読む
+.ion
 DI
 LD A,0
 JP PO,.iff
