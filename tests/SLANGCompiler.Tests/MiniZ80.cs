@@ -71,6 +71,13 @@ internal sealed class MiniZ80
     /// <summary>本体の中のラベルの番地 (データの置き場として使う)</summary>
     public int LabelAddress(string label) => LabelAddress(label, 4); // 2 バイトの値も置けるように、ラベルごとに 4 バイト空ける
 
+    /// <summary>ラベルを決めた番地に置く (WORK の大きな置き場など。<see cref="Run"/> の前に呼ぶ)</summary>
+    public void PlaceLabel(string label, int address)
+    {
+        Assert.False(_labelAddr.ContainsKey(label), $"{label} はもう置いてある");
+        _labelAddr[label] = address;
+    }
+
     private int LabelAddress(string label, int size)
     {
         if (!_labelAddr.TryGetValue(label, out var a))
