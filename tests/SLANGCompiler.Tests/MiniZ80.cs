@@ -17,6 +17,9 @@ internal sealed class MiniZ80
     private readonly Dictionary<string, int> _labelAddr = new();
     private int _labelNext = -1;
     public int A, B, C, D, E, H, L, SP;
+
+    /// <summary>IX・IY (LD (nn),IX・LD (nn),IY で書き出すだけ)</summary>
+    public int IX, IY;
     public bool S, Z, PV, Cy;
 
     /// <summary>割り込みの許可 (IFF1・IFF2 をまとめて 1 つ)。DI・EI で変わり、LD A,I が P/V に写す</summary>
@@ -479,11 +482,16 @@ internal sealed class MiniZ80
 
     private void Ld(string dst, string src, string line)
     {
-        // ld (ラベル[+n]),a / ld (ラベル[+n]),rr / ld a,(ラベル[+n]) / ld rr,(ラベル)
+        // ld (ラベル[+n]),a / ld (ラベル[+n]),rr (ix・iy も) / ld a,(ラベル[+n]) / ld rr,(ラベル)
         if (LabelRef(dst) is int a)
         {
             if (src == "a") { Write(a, A); return; }
-            if (IsReg16(src)) { var v = Get16(src); Write(a, v); Write(a + 1, v >> 8); return; }
+            if (IsReg16(src) || src is "ix" or "iy")
+            {
+                var v = src switch { "ix" => IX, "iy" => IY, _ => Get16(src) };
+                Write(a, v); Write(a + 1, v >> 8);
+                return;
+            }
         }
         if (dst == "a" && LabelRef(src) is int sa) { A = Read(sa); return; }
         if (IsReg16(dst) && LabelRef(src) is int sa16) { Set16(dst, Read(sa16) | (Read(sa16 + 1) << 8)); return; }
