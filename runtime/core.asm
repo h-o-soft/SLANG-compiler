@@ -507,6 +507,7 @@ PUSH AF
 POP HL
 LD (_AF), HL
 LD HL, 0000
+LD (_AF+2), HL      ; ^A の上位バイト (_AF の 3 バイト目) を 0 に (^A へ代入した値の上位を残さない。_CARRY の下位も書くが、すぐ下で書き直す)
 JR NC, .getreg1
 INC HL
 .getreg1

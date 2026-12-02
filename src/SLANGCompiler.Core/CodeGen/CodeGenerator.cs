@@ -987,10 +987,13 @@ public class CodeGenerator
     }
 
     // システムレジスタワーク変数の定義（旧実装準拠の順序）
+    // _AF は 3 バイト: [F, A, 0]。^A (_A = _AF + 1) を語で読み書きしても上位は 3 バイト目に当たり、
+    // ^A が A だけになる (A の後ろが _CARRY だと、^A に CARRY が混ざり、^A への代入で ^CARRY が壊れる)。
+    // 3 バイト目はプログラムのはじめに 0 で、GETREG が 0 に書き直す (^A へ代入した値の上位バイトを、次の GETREG の後に残さない)。
     private static readonly (string Label, int Size)[] SystemRegisterWorks =
     {
         ("_BC", 2), ("_DE", 2), ("_HL", 2), ("_IX", 2), ("_IY", 2),
-        ("_AF", 2), ("_CARRY", 2), ("_ZERO", 2), ("_SP", 2),
+        ("_AF", 3), ("_CARRY", 2), ("_ZERO", 2), ("_SP", 2),
     };
 
     /// <summary>
@@ -1036,7 +1039,7 @@ public class CodeGenerator
             _e.Raw($"{label} EQU (__WORK__ + {workOffset})");
             workOffset += size;
         }
-        // _A = _AF + 1 (エイリアス、領域を消費しない)
+        // _A = _AF + 1 (エイリアス。上位バイトは _AF の 3 バイト目)
         _e.Raw($"_A EQU (_AF + 1)");
 
         // 4. ランタイムworks変数（アライン対応: 2プール方式）

@@ -89,7 +89,7 @@ public class SemanticAnalyzer : IAstVisitor<object?>
             sym.IsGlobal = true;
             sym.AsmLabel = $"_{name[1..].ToUpperInvariant()}";
         }
-        // ^A = _AF + 1 のエイリアス（__WORK__で領域を消費しない）
+        // ^A = _AF + 1 のエイリアス（_AF は [F, A, 0] の 3 バイトで、^A の上位バイトは A の後ろの 0）
         {
             var sym = _symbols.Define("^A", SymbolKind.Variable, SlangType.Word);
             sym.IsGlobal = true;
