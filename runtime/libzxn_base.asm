@@ -1267,3 +1267,754 @@ JP !VSYNC_PROC
 ;
 
 
+
+
+; ---- Layer 2 に描く (L2_CLS・L2_PSET・L2_POINT・L2_LINE・L2_BOX・L2_BFILL・L2_DRAWBANK) ----
+; 描く先は、L2_DRAWBANK で決めた 16K バンク (0 なら NextReg 12H、表示しているバンク) と、NextReg 70H の
+; 解像度 (256x192・320x256・640x256 の 4 ビット)。描く間だけ MMU2 (4000H〜5FFFH) にそのページを写し、
+; 割り込みを止める (NEX では ROM の割り込みが 5C00H〜を書く。ユーザーの割り込みの処理も PRINT で
+; 4000H〜を書きうる)。戻るときに MMU2 のページと割り込みを元に戻す。0000H〜3FFFH (ポート 123BH の
+; 書き込みの窓) は使わない。画面の外の点は書かない (256x192 で y = 192 から先を書くと、Layer 2 の後ろの
+; ページを壊すため)。座標は符号付き 16 ビット。描く間の値は断片の中に置く (呼ばれるたびに決め直す)。
+; 描く先のバンクだけは WORK (プログラムのはじめに 0)
+
+; @name L2WORK
+; @resident shared
+; @param_count 0
+; @works L2W_BANK:1
+;
+
+
+; @name L2_BEGIN
+; @requires next
+; @resident shared
+; @calls L2WORK
+; 描く関数のはじめ。C = 色。割り込みを止め (前の状態を L2W_IFF に)、NextReg 52H (今の MMU2 のページ)・
+; 70H (解像度)・描く先のバンク (L2W_BANK、0 なら NextReg 12H) を読み、書く色 L2W_CB (640x256 では
+; 下位 4 ビットを上下に並べた値) を決める。解像度が %11 (決まっていない) か、バンクがその解像度の上限
+; (256x192: 109、ほか: 107。2MB の Next の範囲) を越えるときは、割り込みを元に戻して CF で返る
+; (MMU2 は写し替えていない)。BC・DE・HL は変えない
+PUSH BC
+PUSH DE
+LD A,I                      ; P/V = IFF2
+JP PE,.ion
+LD A,I                      ; NMOS の Z80 は、LD A,I の間に割り込みを受けると P/V を 0 と読むので、もう一度読む
+.ion
+DI
+LD A,0
+JP PO,.iff
+INC A
+.iff
+LD (L2W_IFF),A
+LD BC,$243B
+LD A,$52
+OUT (C),A
+INC B
+IN A,(C)
+LD (L2W_MMU2),A
+LD (L2W_CUR),A
+DEC B
+LD A,$70
+OUT (C),A
+INC B
+IN A,(C)
+AND $30
+CP $30
+JR Z,.fail
+RRCA
+RRCA
+RRCA
+RRCA
+LD (L2W_MODE),A
+LD E,A
+LD A,(L2W_BANK)
+OR A
+JR NZ,.bank
+DEC B
+LD A,$12
+OUT (C),A
+INC B
+IN A,(C)
+AND $7F
+.bank
+INC E
+DEC E
+JR Z,.m0
+CP 108
+JR .limit
+.m0
+CP 110
+.limit
+JR NC,.fail
+ADD A,A
+LD (L2W_BASE),A
+POP DE
+POP BC
+LD A,(L2W_MODE)
+CP 2
+LD A,C
+JR NZ,.cb
+AND $0F                     ; 640x256: 下位 4 ビットを上下に
+PUSH BC
+LD B,A
+RLCA
+RLCA
+RLCA
+RLCA
+OR B
+POP BC
+.cb
+LD (L2W_CB),A
+OR A
+RET
+.fail
+POP DE
+POP BC
+LD A,(L2W_IFF)
+OR A
+JR Z,.off
+EI
+.off
+SCF
+RET
+L2W_MODE:
+DB 0
+L2W_BASE:
+DB 0
+L2W_MMU2:
+DB 0
+L2W_CUR:
+DB 0
+L2W_IFF:
+DB 0
+L2W_CB:
+DB 0
+
+
+; @name L2_END
+; @requires next
+; @resident shared
+; @calls L2_BEGIN
+; 描く関数の終わり。MMU2 を L2_BEGIN のときのページに戻し、割り込みを元に戻す。BC・DE・HL は変えない
+LD A,(L2W_MMU2)
+DB $ED,$92,$52              ; NEXTREG $52,A
+LD A,(L2W_IFF)
+OR A
+RET Z
+EI
+RET
+
+
+; @name L2_ADDR
+; @requires next
+; @resident shared
+; @calls L2_BEGIN
+; HL = x、DE = y (符号付き)。画面の外なら CF。中なら、その点のあるページを MMU2 に写し (今と同じなら
+; 写さない)、HL = 4000H〜5FFFH の番地、A = その点のビット (8 ビットの解像度は FFH、640x256 は偶数の x が
+; F0H、奇数が 0FH)、NC。DE は変えない。BC が変わる
+LD A,D
+OR A
+SCF
+RET NZ                      ; y < 0 か 256 以上
+LD A,(L2W_MODE)
+OR A
+JR NZ,.cols
+OR H                        ; 256x192: x は 0〜255、y は 0〜191
+SCF
+RET NZ
+LD A,E
+CP 192
+CCF
+RET C
+LD B,$FF
+LD C,E                      ; ページ = y / 32、番地 = 4000H + (y mod 32) * 256 + x
+LD A,E
+JR .page
+.cols
+DEC A
+LD A,H
+JR NZ,.c640
+OR A                        ; 320x256: x は 0〜319
+JR Z,.c320
+DEC A
+SCF
+RET NZ
+LD A,L
+CP 64
+CCF
+RET C
+.c320
+LD B,$FF
+JR .col
+.c640                       ; 640x256: x は 0〜639、列 = x / 2、偶数の x が上位 4 ビット
+CP 2
+JR C,.in640
+SCF
+RET NZ
+LD A,L
+CP 128
+CCF
+RET C
+.in640
+LD B,$F0
+SRL H
+RR L
+JR NC,.col
+LD B,$0F
+.col                        ; 列ごと: ページ = 列 / 32、番地 = 4000H + (列 mod 32) * 256 + y
+LD C,L
+LD A,L
+LD L,E
+.page                       ; A = 行 (列) の下位 8 ビット、H のビット 0 = 列の上位
+RLCA
+RLCA
+RLCA
+AND 7
+BIT 0,H
+JR Z,.map
+OR 8
+.map                        ; A = Layer 2 のはじめからのページ。今と違えば MMU2 に写す
+LD H,A
+LD A,(L2W_BASE)
+ADD A,H
+LD H,A
+LD A,(L2W_CUR)
+CP H
+JR Z,.same
+LD A,H
+LD (L2W_CUR),A
+DB $ED,$92,$52              ; NEXTREG $52,A
+.same
+LD A,C
+AND 31
+OR $40
+LD H,A
+LD A,B
+OR A
+RET
+
+
+; @name L2_PUT
+; @requires next
+; @resident shared
+; @calls L2_BEGIN
+; HL = 番地、A = 点のビット (L2_ADDR の値)。その点を L2W_CB の色にする。A・B が変わる
+LD B,A
+LD A,(L2W_CB)
+XOR (HL)
+AND B
+XOR (HL)
+LD (HL),A
+RET
+
+
+; @name L2_ARGS
+; @requires next
+; @resident shared
+; 引数 5 つの関数 (x1, y1, x2, y2, c) が L2_BEGIN (割り込みを止める) の後に呼ぶ。スタックの引数を
+; L2W_P1〜P4 (x1, y1, x2, y2) に写し、C = 色。呼ばれたときのスタックは、近い順に (この戻り先),
+; (関数の戻り先), c, y2, x2, y1, x1
+LD HL,4
+ADD HL,SP
+LD C,(HL)
+INC HL
+INC HL
+LD DE,L2W_P4
+LD B,4
+.copy
+LD A,(HL)
+LD (DE),A
+INC HL
+INC DE
+LD A,(HL)
+LD (DE),A
+INC HL
+DEC DE
+DEC DE
+DEC DE
+DJNZ .copy
+RET
+L2W_P1:
+DW 0
+L2W_P2:
+DW 0
+L2W_P3:
+DW 0
+L2W_P4:
+DW 0
+
+
+; @name L2_RECT
+; @requires next
+; @resident shared
+; @calls L2_BEGIN,L2_ADDR,L2_ARGS
+; L2_BEGIN の後に呼ぶ。L2W_P1〜P4 (x1, y1, x2, y2、どちらの順でも) の四角 (両端を含む) を L2W_CB の色で
+; 塗る。画面に切り詰めてから、256x192 は行ごと、ほかは列ごと (列の中の番地が続く) に埋める
+LD HL,(L2W_P1)
+LD DE,(L2W_P3)
+CALL .order
+LD BC,256                   ; 幅
+LD A,(L2W_MODE)
+OR A
+JR Z,.w
+LD BC,320
+DEC A
+JR Z,.w
+LD BC,640
+.w
+CALL .clip
+RET C
+LD (.x),HL
+LD (.x2),DE
+LD HL,(L2W_P2)
+LD DE,(L2W_P4)
+CALL .order
+LD BC,256                   ; 高さ
+LD A,(L2W_MODE)
+OR A
+JR NZ,.h
+LD BC,192
+.h
+CALL .clip
+RET C
+LD (.y),HL
+LD (.y2),DE
+LD A,(L2W_MODE)
+OR A
+JR NZ,.cols
+LD HL,(.x2)                 ; 行ごと: 1 行の長さ
+LD DE,(.x)
+OR A
+SBC HL,DE
+INC HL
+LD (.n),HL
+.rows
+LD HL,(.x)
+LD DE,(.y)
+CALL L2_ADDR
+CALL .run
+LD HL,(.y)
+LD DE,(.y2)
+OR A
+SBC HL,DE
+RET Z
+LD HL,(.y)
+INC HL
+LD (.y),HL
+JR .rows
+.cols
+LD HL,(.y2)                 ; 列ごと: 1 列の長さ
+LD DE,(.y)
+OR A
+SBC HL,DE
+INC HL
+LD (.n),HL
+.col
+LD HL,(.x)
+LD DE,(.y)
+CALL L2_ADDR
+CP $F0
+JR NZ,.fill
+PUSH HL                     ; 640x256 の偶数の x: 右の x も塗るなら 1 バイト全部
+LD HL,(.x)
+LD DE,(.x2)
+OR A
+SBC HL,DE
+POP HL
+JR NC,.fill
+LD DE,(.x)
+INC DE
+LD (.x),DE
+LD A,$FF
+.fill
+CALL .run
+LD HL,(.x)
+LD DE,(.x2)
+OR A
+SBC HL,DE
+RET Z
+LD HL,(.x)
+INC HL
+LD (.x),HL
+JR .col
+.order                      ; HL > DE (符号付き) なら入れ替える
+PUSH HL
+PUSH DE
+LD A,H
+XOR $80
+LD H,A
+LD A,D
+XOR $80
+LD D,A
+OR A
+SBC HL,DE
+POP DE
+POP HL
+RET C
+RET Z
+EX DE,HL
+RET
+.clip                       ; HL <= DE、BC = 幅 (高さ)。画面に重ならなければ CF。重なれば HL = max(HL, 0)、DE = min(DE, BC - 1)
+BIT 7,D
+SCF
+RET NZ
+BIT 7,H
+JR Z,.lo
+LD HL,0
+.lo
+PUSH HL
+OR A
+SBC HL,BC
+POP HL
+CCF
+RET C
+PUSH HL
+LD H,D
+LD L,E
+OR A
+SBC HL,BC
+POP HL
+JR C,.in
+LD D,B
+LD E,C
+DEC DE
+.in
+OR A
+RET
+.run                        ; HL = はじめ、A = 点のビット。.n バイト (1〜256。行・列の中で番地が続く) を塗る
+LD BC,(.n)
+CP $FF
+JR NZ,.rmw
+LD A,(L2W_CB)
+LD (HL),A
+DEC BC
+LD A,B
+OR C
+RET Z
+LD D,H
+LD E,L
+INC DE
+LDIR
+RET
+.rmw
+LD D,A
+LD A,(L2W_CB)
+LD E,A
+.rmwl
+LD A,(HL)
+XOR E
+AND D
+XOR (HL)
+LD (HL),A
+INC HL
+DEC BC
+LD A,B
+OR C
+JR NZ,.rmwl
+RET
+.x
+DW 0
+.y
+DW 0
+.x2
+DW 0
+.y2
+DW 0
+.n
+DW 0
+
+
+; @name L2_CLS
+; @requires next
+; @resident shared
+; @param_count 1
+; @calls L2_BEGIN,L2_END,DMA_FILL
+; L2_CLS(c): 描く先の Layer 2 全体 (256x192 は 6 ページ、ほかは 10 ページ) を色 c で埋める。8K ずつ
+; MMU2 に写して DMA で埋める (後の DMA には DMA_FILL と同じ設定が残る)
+LD C,L
+CALL L2_BEGIN
+RET C
+LD A,(L2W_MODE)
+OR A
+LD B,6
+JR Z,.pages
+LD B,10
+.pages
+LD A,(L2W_BASE)
+.page
+PUSH BC
+PUSH AF
+DB $ED,$92,$52              ; NEXTREG $52,A
+LD (L2W_CUR),A
+LD HL,$4000
+LD A,(L2W_CB)
+LD E,A
+LD BC,$2000
+CALL DMA_FILL
+POP AF
+INC A
+POP BC
+DJNZ .page
+JP L2_END
+
+
+; @name L2_PSET
+; @requires next
+; @resident shared
+; @param_count 3
+; @calls L2_BEGIN,L2_END,L2_ADDR,L2_PUT
+; L2_PSET(x, y, c): HL = x、DE = y、BC = c。画面の外なら何もしない
+CALL L2_BEGIN
+RET C
+CALL L2_ADDR
+CALL NC,L2_PUT
+JP L2_END
+
+
+; @name L2_POINT
+; @requires next
+; @resident shared
+; @param_count 2
+; @calls L2_BEGIN,L2_END,L2_ADDR
+; L2_POINT(x, y): HL = x、DE = y。その点の色 (640x256 は 0〜15) を返す。画面の外、描けないときは 0
+CALL L2_BEGIN
+JR C,.none
+CALL L2_ADDR
+JR NC,.in
+LD A,0
+JR .out
+.in
+LD B,A
+LD A,(HL)
+AND B
+BIT 0,B
+JR NZ,.out
+RRCA
+RRCA
+RRCA
+RRCA
+.out
+LD L,A
+LD H,0
+JP L2_END
+.none
+LD HL,0
+RET
+
+
+; @name L2_BFILL
+; @requires next
+; @resident shared
+; @param_count 5
+; @calls L2_ARGS,L2_BEGIN,L2_END,L2_RECT
+; L2_BFILL(x1, y1, x2, y2, c): 塗った四角 (両端を含む、どちらの順でも)。画面に切り詰める
+LD HL,2                     ; C = 色 (いちばん近い引数)。引数を写すのは割り込みを止めてから
+ADD HL,SP
+LD C,(HL)
+CALL L2_BEGIN
+RET C
+CALL L2_ARGS
+CALL L2_RECT
+JP L2_END
+
+
+; @name L2_BOX
+; @requires next
+; @resident shared
+; @param_count 5
+; @calls L2_ARGS,L2_BEGIN,L2_END,L2_RECT
+; L2_BOX(x1, y1, x2, y2, c): 四角の枠 (両端を含む)。太さ 1 の塗った四角 4 つ (下・上・左・右)
+LD HL,2                     ; C = 色。引数を写すのは割り込みを止めてから
+ADD HL,SP
+LD C,(HL)
+CALL L2_BEGIN
+RET C
+CALL L2_ARGS
+LD HL,(L2W_P2)
+LD (.y1),HL
+LD HL,(L2W_P4)              ; 下 (x1, y2)-(x2, y2)
+LD (L2W_P2),HL
+CALL L2_RECT
+LD HL,(.y1)                 ; 上 (x1, y1)-(x2, y1)
+LD (L2W_P2),HL
+LD HL,(L2W_P4)
+LD (.y2),HL
+LD HL,(.y1)
+LD (L2W_P4),HL
+CALL L2_RECT
+LD HL,(.y2)                 ; 左 (x1, y1)-(x1, y2)
+LD (L2W_P4),HL
+LD HL,(L2W_P3)
+LD (.x2),HL
+LD HL,(L2W_P1)
+LD (L2W_P3),HL
+CALL L2_RECT
+LD HL,(.x2)                 ; 右 (x2, y1)-(x2, y2)
+LD (L2W_P1),HL
+LD (L2W_P3),HL
+CALL L2_RECT
+JP L2_END
+.y1
+DW 0
+.y2
+DW 0
+.x2
+DW 0
+
+
+; @name L2_LINE
+; @requires next
+; @resident shared
+; @param_count 5
+; @calls L2_ARGS,L2_BEGIN,L2_END,L2_ADDR,L2_PUT,L2_RECT
+; L2_LINE(x1, y1, x2, y2, c): 線 (両端を含む)。端は -4096〜4095 (その外の端があれば何もしない。この範囲
+; なら差・その 2 倍・誤差が符号付き 16 ビットに収まり、歩みは 8192 回まで)。線の全体をブレゼンハムで
+; たどり、画面の中の点だけを書く。縦・横の線は L2_RECT で塗る
+LD HL,2                     ; C = 色。引数を写す・確かめるのは割り込みを止めてから
+ADD HL,SP
+LD C,(HL)
+CALL L2_BEGIN
+RET C
+CALL L2_ARGS
+LD HL,L2W_P1
+LD B,4
+.range
+LD E,(HL)
+INC HL
+LD A,(HL)
+INC HL
+ADD A,$10
+AND $E0
+JP NZ,L2_END
+DJNZ .range
+LD HL,(L2W_P1)
+LD DE,(L2W_P3)
+OR A
+SBC HL,DE
+JR Z,.rect
+LD HL,(L2W_P2)
+LD DE,(L2W_P4)
+OR A
+SBC HL,DE
+JR NZ,.slope
+.rect
+CALL L2_RECT
+JP L2_END
+.slope
+LD HL,(L2W_P1)              ; X = x1、Y = y1
+LD (.x),HL
+LD HL,(L2W_P2)
+LD (.y),HL
+LD HL,(L2W_P3)              ; DX = |x2 - x1|、SX = ±1
+LD DE,(L2W_P1)
+LD BC,1
+OR A
+SBC HL,DE
+JP P,.dxp
+CALL .neg
+LD BC,-1
+.dxp
+LD (.dx),HL
+LD (.sx),BC
+LD HL,(L2W_P4)              ; DY = -|y2 - y1|、SY = ±1
+LD DE,(L2W_P2)
+LD BC,1
+OR A
+SBC HL,DE
+JP P,.dyp
+CALL .neg
+LD BC,-1
+.dyp
+CALL .neg
+LD (.dy),HL
+LD (.sy),BC
+LD DE,(.dx)                 ; ERR = DX + DY
+ADD HL,DE
+LD (.err),HL
+LD HL,(.dy)                 ; 歩み = max(DX, -DY)
+CALL .neg
+PUSH HL
+OR A
+SBC HL,DE
+POP HL
+JR NC,.nmax
+EX DE,HL
+.nmax
+LD (.n),HL
+.step
+LD HL,(.x)
+LD DE,(.y)
+CALL L2_ADDR
+CALL NC,L2_PUT
+LD HL,(.n)
+LD A,H
+OR L
+JP Z,L2_END
+DEC HL
+LD (.n),HL
+.go
+LD HL,(.err)                ; E2 = 2 * ERR (BC)
+ADD HL,HL
+LD B,H
+LD C,L
+LD DE,(.dy)                 ; E2 >= DY なら ERR += DY、X += SX
+OR A
+SBC HL,DE
+JP M,.ny
+LD HL,(.err)
+ADD HL,DE
+LD (.err),HL
+LD HL,(.x)
+LD DE,(.sx)
+ADD HL,DE
+LD (.x),HL
+.ny
+LD HL,(.dx)                 ; E2 <= DX なら ERR += DX、Y += SY
+OR A
+SBC HL,BC
+JP M,.step
+LD HL,(.err)
+LD DE,(.dx)
+ADD HL,DE
+LD (.err),HL
+LD HL,(.y)
+LD DE,(.sy)
+ADD HL,DE
+LD (.y),HL
+JP .step
+.neg                        ; HL = -HL
+LD A,H
+CPL
+LD H,A
+LD A,L
+CPL
+LD L,A
+INC HL
+RET
+.x
+DW 0
+.y
+DW 0
+.dx
+DW 0
+.dy
+DW 0
+.sx
+DW 0
+.sy
+DW 0
+.err
+DW 0
+.n
+DW 0
+
+
+; @name L2_DRAWBANK
+; @requires next
+; @resident shared
+; @param_count 1
+; @calls L2WORK
+; L2_DRAWBANK(bank): 描く先の 16K バンク。0 なら表示しているバンク (NextReg 12H。はじめは 0)
+LD A,L
+LD (L2W_BANK),A
+RET
