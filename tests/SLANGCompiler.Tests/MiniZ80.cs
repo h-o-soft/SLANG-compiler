@@ -60,6 +60,16 @@ internal sealed class MiniZ80
     /// </summary>
     public Func<bool>? LdAiMissesIff { get; init; }
 
+    /// <summary>
+    /// true なら OTIR を止めずに動かす (1 バイトずつ <see cref="OnOut"/> へ送る)。false なら OTIR に来たところで止める
+    /// </summary>
+    public bool RunOtir { get; init; }
+
+    /// <summary>JP・CALL の飛び先の書き方 → 本体の中のラベル (`pcm_core+19` → `.pcm_core.update` など、番地の足し算で飛ぶ所)</summary>
+    public Dictionary<string, string> JumpAliases { get; init; } = new();
+
+    private readonly Dictionary<string, int> _equ = new();
+
     public MiniZ80(byte[] mem) { _m = mem; }
 
     public int HL { get => (H << 8) | L; set { H = (value >> 8) & 0xFF; L = value & 0xFF; } }
@@ -159,14 +169,25 @@ internal sealed class MiniZ80
     private static int? Num(string s)
     {
         if (s.StartsWith('-') && Num(s[1..]) is int neg) return -neg;
-        if (s.StartsWith('$') && s.Length > 1) return Convert.ToInt32(s[1..], 16);
-        if (s.StartsWith('%')) return Convert.ToInt32(s[1..], 2);
+        if (Regex.IsMatch(s, @"^\$[0-9a-f]+$")) return Convert.ToInt32(s[1..], 16);
+        if (Regex.IsMatch(s, @"^%[01]+$")) return Convert.ToInt32(s[1..], 2);
         if (Regex.IsMatch(s, @"^[0-9][0-9a-f]*h$")) return Convert.ToInt32(s[..^1], 16);
         if (Regex.IsMatch(s, @"^[0-9]+$")) return int.Parse(s);
         return null;
     }
 
-    private static bool IsReg8(string r) => r is "a" or "b" or "c" or "d" or "e" or "h" or "l" or "(hl)";
+    private static readonly Regex PortRe = new(@"^\((\$[0-9a-f]+|[0-9][0-9a-f]*h?)\)$", RegexOptions.Compiled);
+    private static readonly Regex IndexRe = new(@"^\((ix|iy)(?:([+-])(\$?[0-9a-f]+))?\)$", RegexOptions.Compiled);
+    private static bool IsReg8(string r) => r is "a" or "b" or "c" or "d" or "e" or "h" or "l" or "(hl)" || IndexRe.IsMatch(r);
+
+    /// <summary>`(ix+d)`・`(iy+d)` の番地</summary>
+    private int IndexAddress(string r)
+    {
+        var m = IndexRe.Match(r);
+        var d = m.Groups[3].Success ? Num(m.Groups[3].Value)!.Value : 0;
+        if (m.Groups[2].Value == "-") d = -d;
+        return ((m.Groups[1].Value == "ix" ? IX : IY) + d) & 0xFFFF;
+    }
     private static bool IsReg16(string r) => r is "bc" or "de" or "hl";
     private static bool IsName(string s) => NameRe.IsMatch(s) && !IsReg8(s) && !IsReg16(s) && s is not ("sp" or "af" or "i" or "r");
 
@@ -174,6 +195,7 @@ internal sealed class MiniZ80
     {
         "a" => A, "b" => B, "c" => C, "d" => D, "e" => E, "h" => H, "l" => L,
         "(hl)" => Read(HL),
+        _ when IndexRe.IsMatch(r) => Read(IndexAddress(r)),
         _ => throw new Xunit.Sdk.XunitException($"知らないレジスター: {r}"),
     };
 
@@ -190,6 +212,7 @@ internal sealed class MiniZ80
             case "h": H = v; break;
             case "l": L = v; break;
             case "(hl)": Write(HL, v); break;
+            case var x when IndexRe.IsMatch(x): Write(IndexAddress(x), v); break;
             default: throw new Xunit.Sdk.XunitException($"知らないレジスター: {r}");
         }
     }
@@ -204,7 +227,7 @@ internal sealed class MiniZ80
 
     private int Get16(string r) => r switch
     {
-        "bc" => BC, "de" => DE, "hl" => HL, "sp" => SP, "af" => (A << 8) | F,
+        "bc" => BC, "de" => DE, "hl" => HL, "sp" => SP, "af" => (A << 8) | F, "ix" => IX, "iy" => IY,
         _ => throw new Xunit.Sdk.XunitException($"知らないレジスター対: {r}"),
     };
 
@@ -217,6 +240,8 @@ internal sealed class MiniZ80
             case "de": DE = v; break;
             case "hl": HL = v; break;
             case "af": A = v >> 8; F = v & 0xFF; break;
+            case "ix": IX = v; break;
+            case "iy": IY = v; break;
             default: throw new Xunit.Sdk.XunitException($"知らないレジスター対: {r}");
         }
     }
@@ -300,7 +325,7 @@ internal sealed class MiniZ80
                     break;
                 case "jr" or "jp":
                     {
-                        var target = args[^1];
+                        var target = JumpAliases.GetValueOrDefault(args[^1], args[^1]);
                         if (args.Length == 2 && !Cond(args[0])) break;
                         if (labels.TryGetValue(target, out var to)) { pc = to; break; }
                         Assert.True(args.Length == 1, $"本体の外への条件つきの飛び先: {line}");
@@ -318,7 +343,7 @@ internal sealed class MiniZ80
                     break;
                 case "call":
                     {
-                        var target = args[^1];
+                        var target = JumpAliases.GetValueOrDefault(args[^1], args[^1]);
                         if (args.Length == 2 && !Cond(args[0])) break;
                         if (labels.TryGetValue(target, out var to))
                         {
@@ -349,6 +374,26 @@ internal sealed class MiniZ80
                         Cy = r > 0xFF; A = r & 0xFF; S = (A & 0x80) != 0; Z = A == 0;
                         break;
                     }
+                case "adc" or "sbc" when args.Length == 2 && args[0] == "a":
+                    {
+                        var v = Operand8(args[1], line);
+                        var c = Cy ? 1 : 0;
+                        var r = op == "adc" ? A + v + c : A - v - c;
+                        PV = op == "adc" ? (~(A ^ v) & (A ^ r) & 0x80) != 0 : ((A ^ v) & (A ^ r) & 0x80) != 0;
+                        Cy = r > 0xFF || r < 0; A = r & 0xFF; S = (A & 0x80) != 0; Z = A == 0;
+                        break;
+                    }
+                case "set" or "res" when args.Length == 2 && Num(args[0]) is int sbit && IsReg8(args[1]):
+                    Set8(args[1], op == "set" ? Get8(args[1]) | (1 << sbit) : Get8(args[1]) & ~(1 << sbit));
+                    break;
+                case "out" when args.Length == 2 && args[1] == "a" && PortRe.IsMatch(args[0]):
+                    Assert.True(OnOut != null, $"扱えない命令: {line}");
+                    OnOut!((A << 8) | Num(args[0][1..^1])!.Value, A);
+                    break;
+                case "in" when args.Length == 2 && args[0] == "a" && PortRe.IsMatch(args[1]):
+                    Assert.True(OnIn != null, $"扱えない命令: {line}");
+                    A = OnIn!((A << 8) | Num(args[1][1..^1])!.Value) & 0xFF; // IN A,(n) はフラグを変えない
+                    break;
                 case "and" when args.Length == 1:
                     A &= Operand8(args[0], line); Szp(A); Cy = false;
                     break;
@@ -412,10 +457,10 @@ internal sealed class MiniZ80
                         Cy = r < 0; HL = r & 0xFFFF; Z = HL == 0; S = (HL & 0x8000) != 0;
                         break;
                     }
-                case "push" when args.Length == 1 && (IsReg16(args[0]) || args[0] == "af"):
+                case "push" when args.Length == 1 && (IsReg16(args[0]) || args[0] is "af" or "ix" or "iy"):
                     Push(Get16(args[0]));
                     break;
-                case "pop" when args.Length == 1 && (IsReg16(args[0]) || args[0] == "af"):
+                case "pop" when args.Length == 1 && (IsReg16(args[0]) || args[0] is "af" or "ix" or "iy"):
                     Set16(args[0], Pop());
                     break;
                 case "ex" when arg == "de,hl":
@@ -436,6 +481,17 @@ internal sealed class MiniZ80
                     break;
                 case "db" or "dw":
                     throw new Xunit.Sdk.XunitException($"データの行に来た: {line}");
+                case "otir" when arg == "" && RunOtir:
+                    Assert.True(OnOut != null, $"扱えない命令: {line}");
+                    do
+                    {
+                        var v = Read(HL);
+                        B = (B - 1) & 0xFF;
+                        OnOut!(BC, v);
+                        HL = HL + 1;
+                    } while (B != 0);
+                    Z = true;
+                    break;
                 case "otir" when arg == "":
                     // ポートへ送るところで止める (送る中身は呼んだ側がラベルの置き場から読む)
                     Assert.True(SP == sp0, $"OTIR のとき SP が ${SP:X4} (呼んだときは ${sp0:X4})");
@@ -458,26 +514,85 @@ internal sealed class MiniZ80
         throw new Xunit.Sdk.XunitException("RET に来ないまま終わった");
     }
 
-    /// <summary>ラベルの行の後に DB・DW (NEXTREG の DB $ED,$92 は除く) が続けば、その大きさで置き場を決め、中身を書く</summary>
+    private static bool IsDataLine(string l) => (l.StartsWith("db ") && !l.StartsWith("db $ed,$92,")) || l.StartsWith("dw ");
+    private static readonly Regex EquLine = new(@"^([a-z_.][\w.]*):? equ (.+)$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// ラベルの行から、ラベル・DB・DW (NEXTREG の DB $ED,$92 は除く)・EQU の行が続く所を 1 つの置き場にまとめ、
+    /// 書いた順に続けて置いて中身を書く (間のラベルは、その所の番地)。`名前 equ 式` の式の `$` はその行の所。
+    /// DB・DW が 1 つも無ければ置かない
+    /// </summary>
     private void PlaceData(List<string> body, int labelLine, string name)
     {
-        var values = new List<byte>();
-        for (var j = labelLine + 1; j < body.Count; j++)
+        if (_labelAddr.ContainsKey(name)) return;
+        var offsets = new List<(string Label, int Offset)>();
+        var equs = new List<(string Label, string Expr, int Offset)>();
+        var items = new List<(string Value, bool Word)>();
+        var size = 0;
+        var j = labelLine;
+        for (; j < body.Count; j++)
         {
             var l = body[j];
-            var isDb = l.StartsWith("db ") && !l.StartsWith("db $ed,$92,");
+            var m = LabelLine.Match(l);
+            if (m.Success) { offsets.Add((m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value, size)); continue; }
+            if (EquLine.Match(l) is { Success: true } e) { equs.Add((e.Groups[1].Value, e.Groups[2].Value.Replace(" ", ""), size)); continue; }
+            if (!IsDataLine(l)) break;
             var isDw = l.StartsWith("dw ");
-            if (!isDb && !isDw) break;
             foreach (var v in l[3..].Replace(" ", "").Split(','))
             {
-                var n = Num(v) ?? throw new Xunit.Sdk.XunitException($"知らないデータ: {l}");
-                values.Add((byte)n);
-                if (isDw) values.Add((byte)(n >> 8));
+                items.Add((v, isDw));
+                size += isDw ? 2 : 1;
             }
         }
-        if (values.Count == 0 || _labelAddr.ContainsKey(name)) return;
-        var a = LabelAddress(name, values.Count);
-        for (var k = 0; k < values.Count; k++) Write(a + k, values[k]);
+        if (items.Count == 0) return;
+        offsets.RemoveAll(o => o.Offset >= size && o.Label != name); // 最後のデータの後のラベル (次の断片など) は置き場に入れない
+        foreach (var (label, offset) in offsets)
+            if (_labelAddr.ContainsKey(label) && label != name) throw new Xunit.Sdk.XunitException($"{label} はもう置いてある");
+        var a = LabelAddress(name, size);
+        foreach (var (label, offset) in offsets) _labelAddr[label] = a + offset;
+        foreach (var (label, expr, offset) in equs) _equ[label] = Eval(expr, a + offset) ?? throw new Xunit.Sdk.XunitException($"知らない式: {expr}");
+        var at = a;
+        foreach (var (v, word) in items)
+        {
+            var n = Eval(v, at) ?? throw new Xunit.Sdk.XunitException($"知らないデータ: {v}");
+            Write(at++, n);
+            if (word) Write(at++, n >> 8);
+        }
+    }
+
+    /// <summary>
+    /// 式の値: 数・ラベル (番地)・EQU の名前と、+ - * (* が先)。`$` は here。分からなければ null
+    /// </summary>
+    private int? Eval(string expr, int? here = null)
+    {
+        if (Num(expr) is int n) return n;
+        var tokens = Regex.Split(expr, @"([+\-*])").Where(t => t != "").ToList();
+        var pos = 0;
+        int? Factor()
+        {
+            if (pos >= tokens.Count) return null;
+            var t = tokens[pos++];
+            if (t == "-") return -Factor();
+            if (t == "$") return here;
+            if (Num(t) is int v) return v;
+            if (_equ.TryGetValue(t, out var q)) return q;
+            if (NameRe.IsMatch(t) && !IsReg8(t) && !IsReg16(t)) return LabelAddress(t);
+            return null;
+        }
+        int? Term()
+        {
+            var v = Factor();
+            while (v != null && pos < tokens.Count && tokens[pos] == "*") { pos++; v *= Factor(); }
+            return v;
+        }
+        var r = Term();
+        while (r != null && pos < tokens.Count && tokens[pos] is "+" or "-")
+        {
+            var op = tokens[pos++];
+            var t = Term();
+            r = t == null ? null : op == "+" ? r + t : r - t;
+        }
+        return pos == tokens.Count ? r : null;
     }
 
     private void Ld(string dst, string src, string line)
@@ -506,10 +621,11 @@ internal sealed class MiniZ80
         if (dst == "a" && src == "(de)") { A = Read(DE); return; }
         if (IsReg8(dst) && IsReg8(src)) { Set8(dst, Get8(src)); return; }
         if (IsReg8(dst) && Num(src) is int n8) { Set8(dst, n8); return; }
-        if (IsReg16(dst) && Num(src) is int n16) { Set16(dst, n16); return; }
-        if (IsReg16(dst) && IsName(src)) { Set16(dst, LabelAddress(src)); return; }
-        // ld b,.length など、EQU で決まる 8 ビットの値。ここでは中身を使わない (OTIR で止める) ので 0 にしておく
-        if (IsReg8(dst) && dst != "(hl)" && src.StartsWith('.')) { Set8(dst, 0); return; }
+        if ((IsReg16(dst) || dst is "ix" or "iy") && Num(src) is int n16) { Set16(dst, n16); return; }
+        if ((IsReg16(dst) || dst is "ix" or "iy") && IsName(src) && !_equ.ContainsKey(src)) { Set16(dst, LabelAddress(src)); return; }
+        if ((IsReg16(dst) || dst is "ix" or "iy") && Eval(src) is int e16) { Set16(dst, e16); return; }
+        // ld b,.length など、EQU で決まる 8 ビットの値。置き場の EQU で決まっていなければ 0 (OTIR で止めるときは中身を使わない)
+        if (IsReg8(dst) && dst != "(hl)" && src.StartsWith('.')) { Set8(dst, _equ.GetValueOrDefault(src)); return; }
         throw new Xunit.Sdk.XunitException($"知らない命令: {line}");
     }
 
