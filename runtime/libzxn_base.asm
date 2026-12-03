@@ -768,6 +768,7 @@ OTIR
 RET
 .dmaProgram
 DB %10000011
+DB %11000011                ; WR6 RESET (前に残ったプリスケーラを消す)
 DB %01111101
 .dmaSource
 DW 0
@@ -2018,3 +2019,376 @@ DW 0
 LD A,L
 LD (L2W_BANK),A
 RET
+
+
+; @name PCM_CORE
+; @requires next
+; @resident shared
+; @works PCM_BUF:1024
+; PCM_PLAY・PCM_LOOP・PCM_UPDATE・PCM_STOP の本体。+0 鳴らす (A = 0 は 1 回、1 は繰り返す。HL = ページ、
+; DE = 長さ、BC = 1 秒のバイトの数)、+3 止める、+26 進める。音 (符号なし 8 ビット) を 1,024 バイトのリング
+; PCM_BUF へ写し、zxnDMA がリングを繰り返し DAC (ポート FFDFH) へ送る (バーストモード・プリスケーラ・
+; 自動の再スタート。バイトの間は CPU が走る)。進めるたびに、DMA が送り終えた所をページの続きで満たす
+; (MMU2 に音のページを写す間は割り込みを止める。FREADPAGE と同じ)。音の終わりの後は 80H (無音) で満たし、
+; リングが全部無音になったら止める。止めるときは DAC を 80H (無音) にする。状態は IX からの相対で読み書きする
+JP .start
+.stop                       ; +3
+LD A,$83                    ; WR6 DISABLE
+OUT ($6B),A
+LD A,$C3                    ; WR6 RESET (プリスケーラも 0 に戻る)
+OUT ($6B),A
+LD BC,$FFDF                 ; DAC を 80H (無音) に (止めた所の値を残さない)
+LD A,$80
+OUT (C),A
+XOR A
+LD (.v),A                   ; 鳴っていない
+.zero
+LD HL,0
+RET
+.update                     ; +26
+LD IX,.v
+LD A,(IX+0)
+OR A
+JR Z,.zero
+LD A,$BB                    ; 読むマスク: ポート A・B の番地
+OUT ($6B),A
+LD A,$78
+OUT ($6B),A
+.again                      ; A の上位を 2 度読み、間に読んだ下位と合わせる (読む間も DMA は進むので、
+LD A,$A7                    ; 上位が 2 度とも同じときだけ、下位と同じ時の上位と言える)
+OUT ($6B),A
+IN A,($6B)                  ; A の下位 (使わない)
+IN A,($6B)
+LD H,A                      ; A の上位 (1 度目)
+IN A,($6B)
+LD E,A                      ; B の下位
+IN A,($6B)
+LD D,A                      ; B の上位
+LD A,$A7
+OUT ($6B),A
+IN A,($6B)
+LD L,A                      ; A の下位
+IN A,($6B)
+CP H                        ; A の上位 (2 度目)
+JR NZ,.again
+LD A,E                      ; ポート B が FFDFH で、ポート A がリングの中 (頭〜頭 + 1024) のときだけ
+CP $DF                      ; PCM の DMA (ほかの関数が DMA を使えば、どちらかが外れる)
+JR NZ,.stop
+INC D
+JR NZ,.stop
+LD E,(IX+17)
+LD D,(IX+18)
+OR A
+SBC HL,DE
+JR C,.stop
+LD BC,-1025
+ADD HL,BC
+JR C,.stop
+INC HL                      ; HL = DMA が次に送る所 (0〜1023)
+LD A,H
+AND 3
+LD H,A
+LD E,(IX+12)
+LD D,(IX+13)
+OR A
+SBC HL,DE
+LD A,H
+AND 3
+LD B,A
+LD C,L                      ; BC = 送り終えた数
+CALL .fill
+LD A,(IX+15)
+CP 4
+JR NC,.stop                 ; 無音を 1,024 バイト満たした (音は全部鳴った)
+LD HL,1
+RET
+.start
+OR A                        ; 引数を確かめてから止める (おかしければ、鳴っている音もそのまま)
+JR Z,.once
+INC D
+DEC D
+RET Z                       ; 繰り返す音が 256 バイトより短い (頭へ戻るたびに区切るので、写すのが追いつかない)
+.once
+PUSH AF
+LD A,D
+OR E
+JR Z,.bad                   ; 長さ 0
+INC H
+DEC H
+JR NZ,.bad                  ; ページが 255 より大きい
+PUSH DE
+DEC DE
+LD A,D
+RLCA
+RLCA
+RLCA
+AND 7
+POP DE
+ADD A,L
+JR C,.bad                   ; 最後のバイトのページが 255 を越える
+PUSH HL
+LD HL,-3432
+ADD HL,BC
+CCF
+JR C,.hz                    ; 3,432 より小さい
+LD HL,-31251
+ADD HL,BC                   ; 31,250 より大きい
+.hz
+POP HL
+JR NC,.ok
+.bad
+POP AF
+RET
+.ok
+POP AF
+LD IX,.v
+LD (IX+1),A
+LD (IX+2),L
+LD (IX+5),E
+LD (IX+6),D
+PUSH BC
+CALL .stop
+POP BC
+LD H,B                      ; プリスケーラ = (875000 + hz / 2) / hz (28〜255)
+LD L,C
+SRL H
+RR L
+LD DE,$59F8                 ; 875000 = 0D59F8H
+ADD HL,DE
+LD A,$0D
+ADC A,0
+LD E,$FF
+.div
+INC E
+OR A
+SBC HL,BC
+SBC A,0
+JR NC,.div
+LD (IX+25),E
+CALL .rewind
+XOR A
+LD (IX+12),A
+LD (IX+13),A
+LD (IX+14),A
+LD (IX+15),A
+LD BC,1024
+CALL .fill
+LD BC,$243B                 ; NextReg 08H の bit 3 (DAC を働かせる)。ほかの bit は読んだまま
+LD A,8
+OUT (C),A
+INC B
+IN A,(C)
+OR 8
+OUT (C),A
+LD HL,.prog
+LD BC,.proglen*256+$6B
+OTIR
+INC (IX+0)
+RET
+.rewind                     ; 読む所を音の頭に戻す
+LD HL,.page0
+LD DE,.page
+LD BC,5
+LDIR
+RET
+.fill                       ; BC (0〜1024) バイトをリングの WR から満たす
+LD A,B
+OR C
+RET Z
+PUSH BC
+LD HL,1024
+LD E,(IX+12)
+LD D,(IX+13)
+OR A
+SBC HL,DE
+CALL .min                   ; リングの終わりまで
+LD L,(IX+10)
+LD H,(IX+11)
+LD A,H
+OR L
+JR NZ,.data
+OR (IX+1)
+JR Z,.silence
+CALL .rewind                ; 繰り返す: 頭から続ける
+POP BC
+JR .fill
+.silence
+LD L,(IX+14)
+LD H,(IX+15)
+ADD HL,BC
+LD (IX+14),L
+LD (IX+15),H
+CALL .dest
+PUSH BC
+.s1
+LD (HL),$80
+INC HL
+DEC BC
+LD A,B
+OR C
+JR NZ,.s1
+POP BC
+JR .next
+.data
+CALL .min                   ; 音の残りまで
+LD HL,$2000
+LD E,(IX+8)
+LD D,(IX+9)
+OR A
+SBC HL,DE
+CALL .min                   ; ページの終わりまで
+LD A,I                      ; P/V = IFF2
+JP PE,.ion
+LD A,I                      ; NMOS の Z80 の読み違いに備えて、もう一度読む
+.ion
+PUSH AF
+DI
+PUSH BC
+LD BC,$243B
+LD A,$52
+OUT (C),A
+INC B
+IN A,(C)
+POP BC
+PUSH AF                     ; 今の MMU2 のページ
+LD A,(IX+7)
+DB $ED,$92,$52              ; NEXTREG $52,A
+CALL .dest
+EX DE,HL
+LD L,(IX+8)
+LD H,(IX+9)
+SET 6,H                     ; 4000H + ページの中の位置
+PUSH BC
+LDIR
+POP BC
+POP AF
+DB $ED,$92,$52              ; NEXTREG $52,A
+POP AF
+JP PO,.ioff
+EI
+.ioff
+LD L,(IX+10)
+LD H,(IX+11)
+OR A
+SBC HL,BC
+LD (IX+10),L
+LD (IX+11),H
+LD L,(IX+8)
+LD H,(IX+9)
+ADD HL,BC
+BIT 5,H
+JR Z,.same
+INC (IX+7)           ; ページの終わり: 次のページの頭
+LD H,0
+.same
+LD (IX+8),L
+LD (IX+9),H
+.next
+LD L,(IX+12)            ; WR を進める (1024 で 0)
+LD H,(IX+13)
+ADD HL,BC
+LD A,H
+AND 3
+LD (IX+12),L
+LD (IX+13),A
+POP HL
+OR A
+SBC HL,BC
+LD B,H
+LD C,L
+JP .fill
+.min                        ; BC = BC と HL の小さい方
+OR A
+SBC HL,BC
+RET NC
+ADD HL,BC
+LD B,H
+LD C,L
+RET
+.dest                       ; HL = リングの WR の番地
+LD L,(IX+12)
+LD H,(IX+13)
+LD E,(IX+17)
+LD D,(IX+18)
+ADD HL,DE
+RET
+.v                          ; IX: +0 .on、+1 .loop、+2 .page0、+5 .len0、+7 .page、+8 .ofs、+10 .left、+12 .wr、
+.on                         ; +14 .tail、+17 .buf、+25 .pre
+DB 0
+.loop
+DB 0
+.page0                      ; .page0〜.len0 は .page〜.left の初めの値 (.rewind が写す)
+DB 0
+DW 0
+.len0
+DW 0
+.page
+DB 0
+.ofs
+DW 0
+.left
+DW 0
+.wr
+DW 0
+.tail                       ; 音の終わりの後に満たした無音の数
+DW 0
+.prog
+DB %01111101                ; WR0 A→B、A の番地と長さが続く
+.buf
+DW PCM_BUF
+DW 1024
+DB %01010100                ; WR1 A はメモリ、増える、タイミングが続く
+DB %00000010                ; A のタイミング: 2 サイクル
+DB %01101000                ; WR2 B は I/O、固定、タイミングが続く
+DB %00100010                ; B のタイミング: 2 サイクル、プリスケーラが続く
+.pre
+DB 0
+DB %11001101                ; WR4 バースト、B の番地が続く
+DW $FFDF
+DB %10100010                ; WR5 自動の再スタート
+DB $CF                      ; LOAD
+DB $87                      ; ENABLE
+.proglen EQU $ - .prog
+
+
+; @name PCM_PLAY
+; @requires next
+; @resident shared
+; @param_count 3
+; @calls PCM_CORE
+; PCM_PLAY(page, len, hz): ページ page の頭から len バイト (8K を越えた分は次のページへ) を、1 秒に hz
+; バイトの速さで 1 回鳴らす。鳴っている音は止めてから鳴らす。len = 0、hz が 3,432〜31,250 の外、page が
+; 255 より大きい、最後のバイトのページが 255 を越えるときは何もしない (鳴っている音もそのまま)。
+; ページの範囲は見ない (呼ぶ側の責任)
+XOR A
+JP PCM_CORE
+
+
+; @name PCM_LOOP
+; @requires next
+; @resident shared
+; @param_count 3
+; @calls PCM_CORE
+; PCM_LOOP(page, len, hz): PCM_PLAY と同じ音を PCM_STOP まで繰り返す。len が 256 より小さいときも何もしない
+; (短い波形は、繰り返して 256 バイト以上に並べておく)
+LD A,1
+JP PCM_CORE
+
+
+; @name PCM_UPDATE
+; @requires next
+; @resident shared
+; @param_count 0
+; @calls PCM_CORE
+; PCM_UPDATE(): 1 フレームに 1 回呼ぶ。ページから次の分をリングへ写す。鳴っている間は 1、鳴り終わった
+; (止まった、ほかの関数が DMA を使った) ら 0
+JP PCM_CORE+26
+
+
+; @name PCM_STOP
+; @requires next
+; @resident shared
+; @param_count 0
+; @calls PCM_CORE
+; PCM_STOP(): 止める (DMA の DISABLE と RESET、DAC を 80H に)。値は 0
+JP PCM_CORE+3
