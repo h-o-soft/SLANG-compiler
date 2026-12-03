@@ -176,7 +176,10 @@ public class ZxnPcmTests
         public readonly Dictionary<int, byte[]> Pages = new();
         public readonly int[] Reg = new int[256];
         public readonly List<string> Faults = new();
+        /// <summary>DMA が DAC に送ったバイト (CPU の OUT は入れない)</summary>
         public readonly List<byte> Dac = new();
+        /// <summary>DAC が今出している値 (DMA と CPU の OUT の、最後に書いた物)</summary>
+        public int DacValue = -1;
         public readonly MiniZ80 Cpu;
         public readonly Dma Dma;
         /// <summary>PCM_UPDATE の中の何回目の IN (6BH) か (1 から) を受け取り、その前に DMA を進めるなどする</summary>
@@ -196,7 +199,7 @@ public class ZxnPcmTests
                 MemWrite = (a, v) => Mem[a] = (byte)v,
                 IoWrite = (port, v) =>
                 {
-                    if (port == 0xFFDF) Dac.Add((byte)v);
+                    if (port == 0xFFDF) { Dac.Add((byte)v); DacValue = v; }
                     else if (port != 0x005B) Faults.Add($"DMA が I/O ${port:X4} に書いた");
                 },
                 Fault = Faults.Add,
@@ -207,7 +210,7 @@ public class ZxnPcmTests
                 MaxSteps = 2_000_000,
                 RunOtir = true,
                 Map = MapAddress,
-                JumpAliases = new() { ["pcm_core+19"] = ".pcm_core.update", ["pcm_core+3"] = ".pcm_core.stop" },
+                JumpAliases = new() { ["pcm_core+26"] = ".pcm_core.update", ["pcm_core+3"] = ".pcm_core.stop" },
                 OnNextReg = (reg, a) =>
                 {
                     if (Cpu!.Iff) Faults.Add($"割り込みを許したまま NEXTREG ${reg:X2} を書いた");
@@ -218,6 +221,7 @@ public class ZxnPcmTests
                     if (port == 0x243B) _sel = a;
                     else if (port == 0x253B) Reg[_sel] = a;
                     else if ((port & 0xFF) == 0x6B) Dma!.Write(a);
+                    else if (port == 0xFFDF) DacValue = a;
                     else if (port != 0x303B) Faults.Add($"OUT (${port:X4})");
                 },
                 OnIn = port =>
@@ -305,6 +309,7 @@ public class ZxnPcmTests
             {
                 Assert.False(nx.Dma.Enabled, "止めた後も DMA が動いている");
                 Assert.Equal(0, nx.Dma.Prescaler);
+                Assert.True(nx.DacValue == 0x80, $"止めた後の DAC が ${nx.DacValue:X2}");
                 return;
             }
         }
@@ -362,6 +367,8 @@ public class ZxnPcmTests
     [InlineData(1)]
     [InlineData(600)]
     [InlineData(1023)]
+    [InlineData(250)]   // 5000 を割り切る: 最後のバイトがフレームの最後に送られ、その後に 80H が 1 つも届かないまま止める
+    [InlineData(1000)]
     public void Play_StopsRightAfterTheLastByte_WhateverTheFrameSize(int perFrame)
     {
         var nx = NewNext();
@@ -416,9 +423,11 @@ public class ZxnPcmTests
             if (nx.Dac[i] != data[i % len]) Assert.Fail($"PCM_LOOP({page}, {len}, {hz}): DAC の {i} バイト目が ${nx.Dac[i]:X2} (音は ${data[i % len]:X2})");
         Assert.True(nx.Dac.Count > 2 * len);
 
+        Assert.NotEqual(0x80, nx.DacValue);
         Assert.Equal(0, nx.Call("PCM_STOP"));
         Assert.False(nx.Dma.Enabled);
         Assert.Equal(0, nx.Dma.Prescaler);
+        Assert.Equal(0x80, nx.DacValue); // 止めた所の値を残さない
         var n = nx.Dac.Count;
         nx.Dma.Step(1000);
         Assert.Equal(n, nx.Dac.Count);
@@ -563,6 +572,7 @@ public class ZxnPcmTests
         }
         var n = nx.Dac.Count;
         Assert.Equal(0, nx.Call("PCM_UPDATE"));
+        Assert.Equal(0x80, nx.DacValue);
         nx.Dma.Step(1000);
         Assert.Equal(n, nx.Dac.Count);
     }
@@ -640,7 +650,7 @@ public class ZxnPcmTests
             Assert.Contains("PCM_BUF EQU", one);
         }
 
-        // PCM_UPDATE・PCM_STOP は PCM_CORE+19・+3 へ飛ぶ: そこが .update・.stop であること
+        // PCM_UPDATE・PCM_STOP は PCM_CORE+26・+3 へ飛ぶ: そこが .update・.stop であること
         var all = Compile("ALL", "VAR V;\nMAIN() BEGIN PCM_PLAY(40, 100, 11025); PCM_LOOP(40, 300, 11025); V = PCM_UPDATE(); PCM_STOP(); END;\n");
         var dir = Path.Combine(Path.GetTempPath(), $"slang_pcm_{Environment.ProcessId}_{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
@@ -661,7 +671,7 @@ public class ZxnPcmTests
             }
             var core = Addr(@"\sPCM_CORE:\s*$");
             Assert.Equal(core + 3, Addr(@"^\s*[0-9A-F]{4}\s+\.stop\b"));
-            Assert.Equal(core + 19, Addr(@"^\s*[0-9A-F]{4}\s+\.update\b"));
+            Assert.Equal(core + 26, Addr(@"^\s*[0-9A-F]{4}\s+\.update\b"));
         }
         finally
         {

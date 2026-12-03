@@ -2026,23 +2026,26 @@ RET
 ; @resident shared
 ; @works PCM_BUF:1024
 ; PCM_PLAY・PCM_LOOP・PCM_UPDATE・PCM_STOP の本体。+0 鳴らす (A = 0 は 1 回、1 は繰り返す。HL = ページ、
-; DE = 長さ、BC = 1 秒のバイトの数)、+3 止める、+19 進める。音 (符号なし 8 ビット) を 1,024 バイトのリング
+; DE = 長さ、BC = 1 秒のバイトの数)、+3 止める、+26 進める。音 (符号なし 8 ビット) を 1,024 バイトのリング
 ; PCM_BUF へ写し、zxnDMA がリングを繰り返し DAC (ポート FFDFH) へ送る (バーストモード・プリスケーラ・
 ; 自動の再スタート。バイトの間は CPU が走る)。進めるたびに、DMA が送り終えた所をページの続きで満たす
 ; (MMU2 に音のページを写す間は割り込みを止める。FREADPAGE と同じ)。音の終わりの後は 80H (無音) で満たし、
-; リングが全部無音になったら止める。状態は IX からの相対で読み書きする
+; リングが全部無音になったら止める。止めるときは DAC を 80H (無音) にする。状態は IX からの相対で読み書きする
 JP .start
 .stop                       ; +3
 LD A,$83                    ; WR6 DISABLE
 OUT ($6B),A
 LD A,$C3                    ; WR6 RESET (プリスケーラも 0 に戻る)
 OUT ($6B),A
+LD BC,$FFDF                 ; DAC を 80H (無音) に (止めた所の値を残さない)
+LD A,$80
+OUT (C),A
 XOR A
 LD (.v),A                   ; 鳴っていない
 .zero
 LD HL,0
 RET
-.update                     ; +19
+.update                     ; +26
 LD IX,.v
 LD A,(IX+0)
 OR A
@@ -2379,7 +2382,7 @@ JP PCM_CORE
 ; @calls PCM_CORE
 ; PCM_UPDATE(): 1 フレームに 1 回呼ぶ。ページから次の分をリングへ写す。鳴っている間は 1、鳴り終わった
 ; (止まった、ほかの関数が DMA を使った) ら 0
-JP PCM_CORE+19
+JP PCM_CORE+26
 
 
 ; @name PCM_STOP
@@ -2387,5 +2390,5 @@ JP PCM_CORE+19
 ; @resident shared
 ; @param_count 0
 ; @calls PCM_CORE
-; PCM_STOP(): 止める (DMA の DISABLE と RESET)。値は 0
+; PCM_STOP(): 止める (DMA の DISABLE と RESET、DAC を 80H に)。値は 0
 JP PCM_CORE+3
