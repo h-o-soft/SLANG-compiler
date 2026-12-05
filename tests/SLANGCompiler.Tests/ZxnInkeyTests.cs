@@ -9,7 +9,9 @@ namespace SLANGCompiler.Tests;
 /// - INKEY(0): 待たずに今のキーを返す。押しっぱなしなら呼ぶたびに同じ字。GETC を 1 回だけ呼び、NextReg に触らない
 /// 模型: 時間の単位は画面の 1 ライン。GETC は今押されているキーを返し、時間を <see cref="Bench.GetcLines"/> 進める。
 /// NextReg 1EH (bit 0 = ラインの上位)・1FH (下位) は今のラインを返し、IN のたびに時間を <see cref="Bench.InLines"/> 進める。
-/// 1 フレームは <see cref="Bench.FrameLines"/> ライン (50Hz は 311、60Hz は 264)
+/// 1 フレームは <see cref="Bench.FrameLines"/> ライン (50Hz は 311、60Hz は 264)。
+/// 素の Spectrum (zxs) は、フレームの目盛りが ZXN_FRAMETICK__ZXS (CPU の待ち) に差し替わる。その模型では時間の単位が
+/// T ステートで、GETC は GETC__NOROM の約 2,300 T、待ちのループは 1 回り 26 T 進め、ポートには触らない
 /// </summary>
 public class ZxnInkeyTests
 {
@@ -29,15 +31,29 @@ public class ZxnInkeyTests
         public readonly MiniZ80 Cpu;
         private readonly List<string> _body;
 
-        public Bench(string repo)
+        public Bench(string repo, bool zxs = false)
         {
-            _body = MiniZ80.Routine(repo, "libzxn_input.asm", "INKEY");
+            _body = MiniZ80.Fragments(repo, "libzxn_input.asm", "INKEY");
+            if (zxs)
+            {
+                // ZXN_FRAMETICK を ZXN_FRAMETICK__ZXS の中身にする (zxs.env の variants と同じ)
+                var tick = MiniZ80.Fragments(repo, "libzxs.asm", "ZXN_FRAMETICK__ZXS");
+                tick[0] = "zxn_frametick:";
+                _body.AddRange(tick);
+                FrameLines = 69888;
+                GetcLines = 2300;
+            }
+            else
+            {
+                _body.AddRange(MiniZ80.Fragments(repo, "libzxn_input.asm", "ZXN_FRAMETICK"));
+            }
             Cpu = new MiniZ80(new byte[0x10000])
             {
-                MaxSteps = 5_000_000,
+                MaxSteps = 20_000_000,
                 OnCall = (name, c) => name == "getc" && Getc(c),
-                OnOut = Out,
-                OnIn = In,
+                OnOut = zxs ? (_, _) => Assert.Fail("zxs で OUT") : Out,
+                OnIn = zxs ? _ => throw new Xunit.Sdk.XunitException("zxs で IN") : In,
+                OnLabel = zxs ? l => { if (l == ".zxn_frametick__zxs.wait") T += 26; } : null,
             };
         }
 
@@ -88,7 +104,7 @@ public class ZxnInkeyTests
         {
             Cpu.HL = n;
             Cpu.SP = 0xFF00;
-            Assert.Null(Cpu.Run(_body));
+            Assert.Null(Cpu.Run(_body, "inkey"));
             return Cpu.HL;
         }
     }
@@ -258,6 +274,45 @@ public class ZxnInkeyTests
             Assert.Equal(calls + i, b.GetcCalls);
         }
         Assert.Equal(writes, b.PortWrites);
+    }
+
+    [Theory]
+    [InlineData(69888)]   // 48K
+    [InlineData(70908)]   // 128K・+2・+2A・+3
+    public void Zxs_Inkey1_HeldKey_RepeatsAfter25FramesThenEvery3_WithoutPorts(int frameT)
+    {
+        // 素の Spectrum: NextReg が無いので、CPU の待ちで約 1 フレームを数える (ポートには触らない)
+        var b = new Bench(_repo, zxs: true) { FrameLines = frameT };
+        b.Press(X, 10, 100);
+        b.Press(Y, 130, 5);
+        Assert.Equal(X, b.Inkey(1));
+        var first = b.Frame;
+        Assert.InRange(first, 10, 10.1);
+        var times = new List<double>();
+        while (true)
+        {
+            var k = b.Inkey(1);
+            if (k != X) { Assert.Equal(Y, k); break; }
+            times.Add(b.Frame);
+        }
+        Assert.InRange(b.Frame, 130, 131.1);   // 離した後は、次の押しを (待ちの 1 フレームの内に) 返す
+        Assert.All(times, t => Assert.True(t < 111.1, $"離した後 (フレーム {t:F2}) に x が返った"));
+        Assert.InRange(times[0] - first, 24, 26);
+        for (var i = 1; i < times.Count; i++)
+            Assert.InRange(times[i] - times[i - 1], 2.5, 3.5);
+        Assert.InRange(times.Count, 24, 28);
+    }
+
+    [Fact]
+    public void Zxs_Inkey1_OneShortPress_ReturnsOnce()
+    {
+        var b = new Bench(_repo, zxs: true);
+        b.Press(X, 2, 5);
+        b.Press(Y, 40, 5);
+        Assert.Equal(X, b.Inkey(1));
+        Assert.InRange(b.Frame, 2, 2.1);
+        Assert.Equal(Y, b.Inkey(1));
+        Assert.InRange(b.Frame, 40, 41.1);
     }
 
     [Fact]

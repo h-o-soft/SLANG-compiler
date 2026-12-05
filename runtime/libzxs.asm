@@ -81,6 +81,23 @@ POP HL
 RET
 
 
+; @name ZXN_FRAMETICK__ZXS
+; @resident shared
+; ZXN_FRAMETICK と同じ約束 (CF = 1 で呼ぶと測り始め。戻りの CF = 1 でフレームが変わった)。素の Spectrum には画面のラインを
+; 読む NextReg が無い (253BH を読むと FFH か浮いたバスの値)。CPU は 3.5MHz と決まっているので、約 1 フレームの間待ってから
+; CF = 1 で返す (割り込みの状態によらない)。INKEY(1) の 1 回り (GETC__NOROM の約 2,300 T と合わせて) で約 70,000 T
+; (1 フレームは 48K で 69,888 T、128K・+2・+2A・+3 で 70,908 T)。A・BC を壊す
+RET C               ; 測り始めは待たない
+LD BC,2600          ; 26 T × 2,600
+.wait
+DEC BC
+LD A,B
+OR C
+JR NZ,.wait
+SCF
+RET
+
+
 ; @name SLANGINIT__ZXS
 ; @resident local
 ; @calls ZXNWORK
