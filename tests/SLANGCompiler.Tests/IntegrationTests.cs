@@ -468,6 +468,18 @@ public class IntegrationTests : IDisposable
         Assert.Matches(@"CALL SASC\s*\nPRT:\s*\n", asm);   // PHEX は隣の PRT へ
     }
 
+    [Fact]
+    public void Zxs_Inkey1_CountsFramesWithTheCpu()
+    {
+        // INKEY(1) のくり返しの目盛り: zxn は画面のライン (NextReg 1EH・1FH)、素の Spectrum は CPU の待ち
+        var zxs = CompileWithCli("VAR X; MAIN() BEGIN X = INKEY(1); END;", "zxs");
+        Assert.Matches(@"(?m)^ZXN_FRAMETICK:\s*\n(;.*\n)*RET C\s.*\nLD BC,2600", zxs);
+        Assert.DoesNotContain("$243B", zxs);
+        var zxn = CompileWithCli("VAR X; MAIN() BEGIN X = INKEY(1); END;", "zxn");
+        Assert.Matches(@"(?m)^ZXN_FRAMETICK:", zxn);
+        Assert.Contains("LD BC,$243B", zxn);
+    }
+
     [Theory]
     [InlineData("SPR_MOVE(1, 2, 3);", "SPR_MOVE")]
     [InlineData("SET_CPU_SPEED(3);", "SET_CPU_SPEED")]
