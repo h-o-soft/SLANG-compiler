@@ -27,15 +27,98 @@ LD L,A
 LD H,0
 RET
 
-; カーソル出すの面倒なのでn>=1の場合は同じ処理(キー入力待ち)
+;.ZXINKEY・.ZXFLGET: n>=1 は同じ処理。押されたキーを待って返す。キーのくり返しつき
+; - 呼んだときに何も押されていなければ、次に押されたキーをすぐ返す
+; - 呼んだときに押されていたキーは、押され続けていれば 25 フレーム (約 0.5 秒) 後に返す。前の INKEY(1)
+;   がくり返しで返したのと同じキーなら 3 フレーム (約 0.06 秒) 後。その前に離されたら次の押しを待ち、
+;   ほかのキーに替わったらそれをすぐ返す (1 回の押しで、続けて呼んだ INKEY(1) がいくつも返らない)
+; - フレームは画面のライン (NextReg 1EH・1FH) が戻ったのを数える。割り込みの状態・CPU の速さによらず、
+;   INKEY(1) の中にいる間だけ数える
 .ZXINKEY
 .ZXFLGET
-
-.waitkey
 CALL GETC
-CP 0
-JR Z,.waitkey
+OR A
+JR Z,.press         ; 何も押されていない
+LD (.held),A
+LD HL,.last
+CP (HL)
+LD A,(.next)        ; 前に返したキーのままなら、その次の待ち (25 か 3)
+JR Z,.wait
+LD A,25
+.wait
+LD (.left),A
+CALL .line
+LD (.prev),HL
+.hold
+CALL GETC
+LD HL,.held
+CP (HL)
+JR NZ,.change       ; 離された (0) か、ほかのキー
+CALL .line
+LD DE,(.prev)
+LD (.prev),HL
+OR A
+SBC HL,DE           ; 今のライン < 前のライン (桁借り) なら、フレームが変わった
+JR NC,.hold
+LD HL,.left
+DEC (HL)
+JR NZ,.hold
+LD A,3              ; 押し続けている: 返して、次は 3 フレーム
+LD (.next),A
+LD A,(.held)
+JR .ret
+.change
+OR A
+JR NZ,.new
+.press
+CALL GETC
+OR A
+JR Z,.press
+.new
+LD (.held),A        ; 新しい押し: 返して、次は 25 フレーム
+LD A,25
+LD (.next),A
+LD A,(.held)
+.ret
+LD (.last),A
 RET
+; HL = 画面のライン (0〜)。上位 (1EH の bit 0) を下位 (1FH) の前と後で読み、違えば読み直す
+; (読む間に下位から上位へ繰り上がると、ほかのラインに読み違えるため)
+.line
+LD BC,$243B
+.line1
+LD A,$1E
+OUT (C),A
+INC B
+IN A,(C)
+DEC B
+AND 1
+LD H,A
+LD A,$1F
+OUT (C),A
+INC B
+IN A,(C)
+DEC B
+LD L,A
+LD A,$1E
+OUT (C),A
+INC B
+IN A,(C)
+DEC B
+AND 1
+CP H
+JR NZ,.line1
+RET
+.held
+DB 0
+.last
+DB 0
+.next
+DB 25
+.left
+DB 0
+.prev
+DW 0
 
 
 ; @name LINPUT
