@@ -171,7 +171,7 @@ public class RomDiskBuilderTests
             Assert.All(rom[..8192], b => Assert.Equal(head, b));
             var files = RomDiskBuilder.ReadFiles(rom[8192..]);
             Assert.Equal(new[] { "DOS.SYS", "COMMAND.COM", "AUTOEXEC.BAT", "HELLO.COM", "DATA.TXT" }, files.Keys);
-            Assert.Equal("HELLO\r\n", Encoding.ASCII.GetString(files["AUTOEXEC.BAT"]));
+            Assert.Equal("HELLO.COM\r\n", Encoding.ASCII.GetString(files["AUTOEXEC.BAT"]));   // 拡張子まで書く (DIR などの内部コマンドと取り違えない)
             Assert.Equal(com, files["HELLO.COM"]);
             Assert.Equal(Enumerable.Repeat((byte)0xD5, 1690).ToArray(), files["DOS.SYS"]);
             // ブートのコードは似非DOS のディスクの物

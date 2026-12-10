@@ -214,7 +214,7 @@ public static class RomDiskBuilder
 
     /// <summary>
     /// ROM の像を組む。files は主の COM・オーバーレイ・足すファイル (名前は 8.3 に直してあること)。
-    /// 似非DOS の DOS.SYS・COMMAND.COM と、mainName を走らせる AUTOEXEC.BAT を頭に足す
+    /// 似非DOS の DOS.SYS・COMMAND.COM と、mainName (拡張子まで) を走らせる AUTOEXEC.BAT を頭に足す
     /// </summary>
     public static byte[] BuildRom(Tools tools, RomType type, string mainName, IList<(string Name, byte[] Data)> files)
     {
@@ -225,7 +225,8 @@ public static class RomDiskBuilder
         {
             ("DOS.SYS", dos["DOS.SYS"]),
             ("COMMAND.COM", dos["COMMAND.COM"]),
-            ("AUTOEXEC.BAT", Encoding.ASCII.GetBytes(Path.GetFileNameWithoutExtension(mainName) + "\r\n")),
+            // 拡張子まで書く (DIR・TYPE などの名前でも、内部コマンドでなくこの COM を走らせる)
+            ("AUTOEXEC.BAT", Encoding.ASCII.GetBytes(mainName + "\r\n")),
         };
         foreach (var f in files)
         {
