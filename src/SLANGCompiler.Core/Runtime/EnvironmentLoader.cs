@@ -62,6 +62,14 @@ public class EnvironmentLoader
         if (!string.IsNullOrEmpty(raw.RunOrg))
             config.RunOrg = ParseAddress(raw.RunOrg);
 
+        // コードだけの上限 (code_end)。置き場の範囲 (area_*) と一緒に使う
+        if (!string.IsNullOrEmpty(raw.CodeEnd))
+        {
+            if (config.AreaEnd == null)
+                throw new InvalidDataException($"`code_end` needs `area_start` / `area_end` / `stack_size` in {envFilePath}.");
+            config.CodeEnd = ParseAddress(raw.CodeEnd);
+        }
+
         // コード領域の読取専用フラグ（ROM環境）
         config.CodeReadonly = raw.CodeReadonly;
 
@@ -549,6 +557,9 @@ public class EnvironmentLoader
 
         [YamlMember(Alias = "run_org")]
         public string? RunOrg { get; set; }
+
+        [YamlMember(Alias = "code_end")]
+        public string? CodeEnd { get; set; }
 
         [YamlMember(Alias = "norom")]
         public bool NoRom { get; set; }

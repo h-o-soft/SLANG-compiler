@@ -39,6 +39,9 @@ public class EnvironmentConfig
     /// SLANGINIT より後ろ (実行部) を run_org で動く形に組む。COM には ORG のまま続けて書かれ、走るとき SLANGINIT が
     /// 実行部を run_org へ写す (いまは msx2。DOS の上で BIOS を呼ぶと 0000H〜3FFFH が BIOS に替わるため 4000H)</summary>
     public int? RunOrg { get; set; }
+    /// <summary>コードだけの上限 (env の code_end。排他)。ある env だけ、置き場の検査でコード (__CODE__〜SLANG_PROG_END) を
+    /// area_end でなくこの番地と比べる (いまは msxrom。ROM は 4000H〜BFFFH、WORK・スタックは C000H〜の RAM)</summary>
+    public int? CodeEnd { get; set; }
     /// <summary>ROM を使わない版の断片 (名前__NOROM) がある env (norom: true)。ソースの大域の `CONST __NOROM = 1;` で、
     /// コード生成の前に `X` の中身を `X__NOROM` のものに差し替える (いまは zxn だけ)</summary>
     public bool NoRom { get; set; }

@@ -33,8 +33,12 @@ RET
 ; @name LOCATE
 ; @resident shared
 ; @param_count 2
+; @calls MSXCALLS
+; LOCATE(x, y) は 0 から (ほかの env と同じ)。BIOS の POSIT は H = 桁、L = 行で、1 から数える
 LD H,L
 LD L,E
+INC H
+INC L
 CALL POSIT
 RET
 
