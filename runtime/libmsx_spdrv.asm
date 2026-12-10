@@ -83,7 +83,7 @@ jiffy			EQU 0xFC9E
 
 ; @name SPDRV_INITIALIZE
 ; @resident shared
-; @calls SPDRV_WORK
+; @calls SPDRV_WORK,MSXGRPSYS
 ; @lib MSXSPDRV
 
 vram_sprite_attribute1	EQU 0x1B00				; lower 8bit must be set 00.
@@ -195,7 +195,7 @@ LD (HL),E
 
 ; @name SPDRV_UPDATE
 ; @resident shared
-; @calls SPDRV_WORK
+; @calls SPDRV_WORK,SPDRV_INITIALIZE
 ; @lib MSXSPDRV
 ; spdrv_update:
 				; set VRAM address (write page)
@@ -271,7 +271,7 @@ LD (HL),E
 
 ; @name SPDRV2_INITIALIZE
 ; @resident shared
-; @calls SPDRV2_WORK
+; @calls SPDRV2_WORK,MSXGRPSYS
 ; @lib MSXSPDRV
 
 vram_sprite_attribute1	EQU 0x7200
@@ -332,7 +332,7 @@ disable_y				EQU 216
 
 ; @name SPDRV2_FLIP
 ; @resident shared
-; @calls SPDRV2_WORK
+; @calls SPDRV2_WORK,SPDRV2_INITIALIZE
 ; @lib MSXSPDRV
 ;				scope		spdrv_flip
 ;spdrv_flip::
@@ -402,7 +402,7 @@ LD (HL),E
 
 ; @name SPDRV2_UPDATE
 ; @resident shared
-; @calls SPDRV2_WORK
+; @calls SPDRV2_WORK,SPDRV2_INITIALIZE
 ; @lib MSXSPDRV
 ;				scope		spdrv_update
 ;spdrv_update::
