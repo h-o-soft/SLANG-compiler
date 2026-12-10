@@ -181,12 +181,10 @@ ret
 ADD HL,HL
 ADD HL,HL
 ; �x���c�c
-LD A,low MSXSPDRV.sprite_attribute
-ADD A,L
-LD L,A
-LD A,high MSXSPDRV.sprite_attribute
-ADC A,H
-LD H,A
+PUSH DE
+LD DE,MSXSPDRV.sprite_attribute
+ADD HL,DE
+POP DE
 
 LD (HL),C
 INC HL
@@ -267,7 +265,7 @@ RET
 ; @resident shared
 ; @calls SPDRV_INCLUDE
 ; @lib MSXSPDRV
-; @works sprite_page:1,sprite_index:1,sprite_color_work:32,sprite_attribute:256
+; @works sprite2_page:1,sprite2_index:1,sprite_color_work:32,sprite2_attribute:256
 ;
 
 ; @name SPDRV2_INITIALIZE
@@ -275,13 +273,13 @@ RET
 ; @calls SPDRV2_WORK,MSXGRPSYS,SPDRV2_FLIP
 ; @lib MSXSPDRV
 
-vram_sprite_attribute1	EQU 0x7200
-vram_sprite_attribute2	EQU 0x7600
+vram_sprite2_attribute1	EQU 0x7200
+vram_sprite2_attribute2	EQU 0x7600
 
-vram_sprite_color1		EQU vram_sprite_attribute1 - 0x0200
-vram_sprite_color2		EQU vram_sprite_attribute2 - 0x0200
+vram_sprite2_color1		EQU vram_sprite2_attribute1 - 0x0200
+vram_sprite2_color2		EQU vram_sprite2_attribute2 - 0x0200
 
-sprite_attribute_page	EQU vram_sprite_attribute1 >> 15
+sprite2_attribute_page	EQU vram_sprite2_attribute1 >> 15
 disable_y				EQU 216
 
 ; -----------------------------------------------------------------------------
@@ -300,34 +298,34 @@ disable_y				EQU 216
 ; spdrv_initialize::
 				; clear sprite attribute on CPU RAM
 				ld			hl, (0 << 8) | disable_y		; Y = disable_y, X = 0
-				ld			(MSXSPDRV.sprite_attribute), hl
+				ld			(MSXSPDRV.sprite2_attribute), hl
 				ld			hl, (0 << 8) | 0				; Color#0 = 0, Pattern#0 = 0
-				ld			(MSXSPDRV.sprite_attribute + 2), hl
+				ld			(MSXSPDRV.sprite2_attribute + 2), hl
 				ld			a, 1
-				ld			(MSXSPDRV.sprite_attribute + 4), a
-				ld			hl, MSXSPDRV.sprite_attribute
-				ld			de, MSXSPDRV.sprite_attribute + 8
+				ld			(MSXSPDRV.sprite2_attribute + 4), a
+				ld			hl, MSXSPDRV.sprite2_attribute
+				ld			de, MSXSPDRV.sprite2_attribute + 8
 				ld			bc, (8 * 32) - 8
 				ldir
 				; clear sprite attribute 1 and 2 on VRAM
 				ld			a, disable_y
-				ld			hl, vram_sprite_attribute1
+				ld			hl, vram_sprite2_attribute1
 				ld			bc, (4 * 32) * 2
 				ld			ix,FILVRM
 				call			MSXLIB.msxbios
 				;call		filvrm
 				; initialize page of sprite attribute.
 				di
-				ld			a, sprite_attribute_page
+				ld			a, sprite2_attribute_page
 				out			(vdp_port1), a
 				ld			a, 0x80 | 11
 				out			(vdp_port1), a
 				ei
 				; initialize work area
 				xor			a
-				ld			(MSXSPDRV.sprite_index), a
-				ld			a, ((vram_sprite_attribute1 >> 7) & 255) | %00000111
-				ld			(MSXSPDRV.sprite_page), a
+				ld			(MSXSPDRV.sprite2_index), a
+				ld			a, ((vram_sprite2_attribute1 >> 7) & 255) | %00000111
+				ld			(MSXSPDRV.sprite2_page), a
 				jp			SPDRV2_FLIP			; set the first display page
 ;				endscope
 
@@ -338,7 +336,7 @@ disable_y				EQU 216
 ;				scope		spdrv_flip
 ;spdrv_flip::
 				; update display page
-				ld			a, (MSXSPDRV.sprite_page)
+				ld			a, (MSXSPDRV.sprite2_page)
 				ld			b, a
 				di
 				out			(vdp_port1), a
@@ -348,8 +346,8 @@ disable_y				EQU 216
 
 				; update write page
 				ld			a, b
-				xor			((vram_sprite_attribute1 >> 7) ^ (vram_sprite_attribute2 >> 7)) & 255
-				ld			(MSXSPDRV.sprite_page), a
+				xor			((vram_sprite2_attribute1 >> 7) ^ (vram_sprite2_attribute2 >> 7)) & 255
+				ld			(MSXSPDRV.sprite2_page), a
 				ret
 ;				endscope
 
@@ -364,7 +362,7 @@ disable_y				EQU 216
 ADD HL,HL
 ADD HL,HL
 ADD HL,HL
-LD BC,MSXSPDRV.sprite_attribute
+LD BC,MSXSPDRV.sprite2_attribute
 ADD HL,BC
 EX DE,HL
 LD BC,8
@@ -389,12 +387,10 @@ ADD HL,HL
 ADD HL,HL
 ADD HL,HL
 ; �x���c�c
-LD A,low MSXSPDRV.sprite_attribute
-ADD A,L
-LD L,A
-LD A,high MSXSPDRV.sprite_attribute
-ADC A,H
-LD H,A
+PUSH DE
+LD DE,MSXSPDRV.sprite2_attribute
+ADD HL,DE
+POP DE
 
 LD (HL),C
 INC HL
@@ -409,7 +405,7 @@ RET
 ;				scope		spdrv_update
 ;spdrv_update::
 				; set VRAM address (write page)
-				ld			a, vram_sprite_attribute1 >> 14
+				ld			a, vram_sprite2_attribute1 >> 14
 				di
 				out			(vdp_port1), a
 				ld			a, 0x80 | 14
@@ -417,15 +413,15 @@ RET
 
 				xor			a
 				out			(vdp_port1), a
-				ld			a, (sprite_page)
+				ld			a, (sprite2_page)
 				rrca
 				and			0x3C
 				or			0x42
 				out			(vdp_port1), a
 				ei
 
-				; reference sprite_attribute on CPU RAM
-				ld			a, (MSXSPDRV.sprite_index)
+				; reference sprite2_attribute on CPU RAM
+				ld			a, (MSXSPDRV.sprite2_index)
 				ld			e, a
 				ld			d, 0
 				exx
@@ -433,12 +429,12 @@ RET
 				ld			bc, (32 << 8) | 32		; B=32 (The number of virtual sprite attributes), C=32 (Visible sprite planes)
 		attribute_loop:
 				exx
-				; Get address of current sprite_attribute
-				ld			hl, MSXSPDRV.sprite_attribute
+				; Get address of current sprite2_attribute
+				ld			hl, MSXSPDRV.sprite2_attribute
 				add			hl, de
-				push		de						; (1) sprite_index
+				push		de						; (1) sprite2_index
 
-				; Is current sprite_attribute visible?
+				; Is current sprite2_attribute visible?
 				ld			a, (hl)					; A = Y
 				ld			e, 4
 				add			hl, de					; HL = &Num
@@ -456,7 +452,7 @@ RET
 				dec			hl						; HL = &Pattern0
 				dec			hl						; HL = &X
 
-				; Transfer current sprite_attribute to VRAM
+				; Transfer current sprite2_attribute to VRAM
 				; -- Set position of 1st sprite plane.
 				ld			a, e					; A = Y
 				out			(vdp_port0), a			; Y
@@ -499,7 +495,7 @@ RET
 				jr			z, transfer_sprite_color
 		skip_set_position:
 				; Go to next.
-				pop			de						; (1) sprite_index
+				pop			de						; (1) sprite2_index
 				ld			a, e
 				add			a, 7 * 8				; 7 is prime number.
 				ld			e, a
@@ -517,9 +513,9 @@ RET
 				out			(vdp_port0), a
 
 		transfer_sprite_color:
-				pop			de						; (1) dummy pop (sprite_index)
+				pop			de						; (1) dummy pop (sprite2_index)
 				; set VRAM address for sprite color
-				ld			a, vram_sprite_attribute1 >> 14
+				ld			a, vram_sprite2_attribute1 >> 14
 				di
 				out			(vdp_port1), a
 				ld			a, 0x80 | 14
@@ -527,7 +523,7 @@ RET
 
 				xor			a
 				out			(vdp_port1), a			; VRAM address(7:0) == 0x00
-				ld			a, (sprite_page)		; A = VRAM address(14:7)
+				ld			a, (sprite2_page)		; A = VRAM address(14:7)
 				rrca								; A = VRAM address(7)(14:8)
 				sub			a, 2
 				and			0x3C
@@ -550,7 +546,7 @@ RET
 				add			hl, hl
 				add			hl, hl
 				add			hl, hl					; HL = color_table_index * 16
-				ld			de, NAME_SPACE_DEFAULT.sprite_color_table
+				ld			de, !sprite_color_table
 				add			hl, de					; HL = sprite_color_table + color_table_index * 16
 
 				ld			b, 16					; The size of the color table for one sprite plane is 16 bytes.
@@ -563,9 +559,9 @@ RET
 				jr			nz, sprite_color_loop
 
 				; Calculate next index.
-				ld			a, (sprite_index)
+				ld			a, (sprite2_index)
 				add			a, 19 * 8				; 19 is prime number.
-				ld			(sprite_index), a
+				ld			(sprite2_index), a
 				ret
 ;				endscope
 

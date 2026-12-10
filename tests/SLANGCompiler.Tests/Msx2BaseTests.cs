@@ -498,6 +498,32 @@ public class Msx2BaseTests : IDisposable
         Build("msxrom", "LINE", "ARRAY BYTE S[80];\nVAR R;\nMAIN()\nBEGIN\n  R = GETL(S);\n  R = GETLIN(S, 10);\n  R = LINPUT(S, 10);\n  R = INPUT();\n  R = INKEY(1);\nEND;\n");
     }
 
+    /// <summary>
+    /// スプライトドライバのモード 1 (SPDRV_*) と 2 (SPDRV2_*) を 1 つのプログラムで使える
+    /// (前は VRAM の番地の EQU と WORK の名前が同じで、組めなかった)
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("msx2")]
+    [InlineData("msxrom")]
+    public void SpriteDriver_BothModesInOneProgram_Assemble(string env)
+    {
+        Build(env, "SPR12", "MAIN()\nBEGIN\n  SPDRV_INITIALIZE();\n  SPDRV_MOVE(0, 1, 2);\n  SPDRV_UPDATE();\n"
+            + "  SPDRV2_INITIALIZE();\n  SPDRV2_MOVE(0, 1, 2);\n  SPDRV2_UPDATE();\nEND;\n#ASM\nsprite_color_table:\n  DS 16\n#END\n");
+    }
+
+    /// <summary>
+    /// スプライトドライバは、断片を先にまとめる使い方でも扱える形: WORK の番地の下位・上位バイト (low・high) を使わない。
+    /// 利用者の名前 (sprite_color_table) は ! を付けて書く
+    /// </summary>
+    [Fact]
+    public void SpriteDriver_NoLowHighOfWork_UserNameMarked()
+    {
+        var text = File.ReadAllText(Path.Combine(_repo, "runtime", "libmsx_spdrv.asm"));
+        Assert.DoesNotMatch(new Regex(@"(?im)^\s*ld\s+a\s*,\s*(low|high)\s"), text);
+        Assert.DoesNotContain("NAME_SPACE_DEFAULT.sprite_color_table", text);
+        Assert.Contains("!sprite_color_table", text);
+    }
+
     /// <summary>PSG を BIOS でなくポートに直に書く (DOS の上ではページ 0 が BIOS でない)</summary>
     [Fact]
     public void Psg_DoesNotCallBiosDirectly()
