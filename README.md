@@ -143,7 +143,14 @@ D88 イメージ作成は X1 用 SOSPROG.D88 (= sos / sosx1 と同じ template) 
 
 ## msx2 ( MSX / MSX2 / MSX2+ / turbo R の DOS )
 
-MSX の DOS (MSX-DOS2・Nextor など) の上で動く COM を作る環境です。グラフィック (`libmsx_grp`)・PSG (`libmsx_psg`)・スプライト (`libmsx_spdrv`) が使えます。ファイルの関数は MSX-DOS2 のハンドルを使うので、フォルダの中のファイルも開けます (`"SUB\\DATA.TXT"`)。
+MSX の DOS (MSX-DOS2・Nextor・MSX-DOS1・似非DOS など) の上で動く COM を作る環境です。グラフィック (`libmsx_grp`)・PSG (`libmsx_psg`)・スプライト (`libmsx_spdrv`) が使えます。
+
+- **ファイルの関数**は、走るときに DOS を見分けて使い分けます。1 つの COM が、どちらの DOS でも同じ結果になります (戻り値の 0 = 成功は同じ。失敗のときの値は DOS で違うことがあります)。
+  - MSX-DOS2・Nextor: ハンドル。フォルダの中のファイルも開けます (`"SUB\\DATA.TXT"`)。
+  - MSX-DOS1・似非DOS・LSX-Dodgers: FCB。今のドライブ・フォルダのファイルだけです (名前に `\` があると開かずに 255)。
+  - `FSEEK(f, offset, whence)`: whence 0 = 頭から (offset は符号なし 0〜65535)、1 = 今から・2 = 終わりから (offset は符号付き)。頭より前へは動かさず、`$FFFF` を返します。
+  - `FDELETE`・`FRENAME`・`FFIRST`・`FNEXT` も使えます (どちらの DOS でも、今のフォルダの中だけ)。
+  - ファイルの関数を使うプログラムは、両方の道を持つので、コードが約 470 バイト、WORK が約 300 バイト大きくなります (使わないプログラムは変わりません)。
 
 - **実行部は 4000H で動きます。** COM は 0100H から読まれ、始まりで実行部を 4000H へ写してから MAIN を呼びます。DOS の上で BIOS を呼ぶと、その間 0000H〜3FFFH が BIOS に替わる (割り込みから呼ばれる PSG のドライバも同じ) ためです。`CONST ASM MSXROMADR` は要りません。
 - **置ける大きさ:** 実行部・変数 (WORK)・スタック (512 バイト) が、4000H から TPA の上端 (Nextor で D905H) までに入る大きさ (約 38KB) です。slangbuild は D000H までに収まるかを調べます。走るときも、写す前に TPA に収まるかを調べ、収まらなければ `Not enough memory` を出して DOS に戻ります (何も写さず、何も書かない)。

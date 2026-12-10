@@ -146,7 +146,7 @@ public class Msx2BaseTests : IDisposable
         }
         Assert.Equal("0", to);
         Assert.False(dos.MainCalled);
-        Assert.Contains("not enough memory", dos.Message);
+        Assert.Equal("Not enough memory\r\n", dos.Message);
         Assert.Equal(new[] { "09" }, dos.Calls);                 // 字を出すだけ
         for (var a = 0x4000; a < 0x10000; a++)                  // 写し先も DOS の領域も書かない
             if (a is < 0xE000 or >= 0xF000)                     // (E000H〜 は MiniZ80 が字の置き場に使う)

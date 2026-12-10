@@ -135,9 +135,15 @@ internal sealed class MiniZ80
         {
             if (Regex.IsMatch(lines[i], @"^;\s*@name\s")) break;
             var l = lines[i];
-            var c = l.IndexOf(';');
+            var c = CommentStart(l);
             if (c >= 0) l = l[..c];
-            l = Regex.Replace(l.Trim(), @"\s+", " ").ToLowerInvariant();
+            l = LowerOutsideQuotes(Regex.Replace(l.Trim(), @"\s+", " "));
+            // `ラベル: 命令` は、ラベルの行と命令の行に分ける (EQU の行はそのまま)
+            if (Regex.Match(l, @"^([a-z_][\w.]*): (\S.*)$") is { Success: true } lm && !lm.Groups[2].Value.StartsWith("equ "))
+            {
+                body.Add(lm.Groups[1].Value + ":");
+                l = lm.Groups[2].Value;
+            }
             if (l != "") body.Add(l);
         }
         Assert.NotEmpty(body);
@@ -166,8 +172,27 @@ internal sealed class MiniZ80
     private static readonly Regex LabelRefRe = new(@"^\(([a-z_.][\w.]*)(?:\+(\d+))?\)$", RegexOptions.Compiled);
     private static readonly Regex NameRe = new(@"^[a-z_.][\w.]*$", RegexOptions.Compiled);
 
+    /// <summary>注釈の `;` の位置 (引用符の中の `;` は注釈でない)。無ければ -1</summary>
+    private static int CommentStart(string l)
+    {
+        char q = '\0';
+        for (var i = 0; i < l.Length; i++)
+        {
+            var ch = l[i];
+            if (q != '\0') { if (ch == q) q = '\0'; continue; }
+            if (ch is '\'' or '"') { q = ch; continue; }
+            if (ch == ';') return i;
+        }
+        return -1;
+    }
+
+    /// <summary>引用符 ('x'・"…") の外だけを小文字にする (CP 'A' の字を変えない)</summary>
+    private static string LowerOutsideQuotes(string l) =>
+        Regex.Replace(l, "('[^']*'|\"[^\"]*\")|([^'\"]+)", m => m.Groups[1].Success ? m.Value : m.Value.ToLowerInvariant());
+
     private static int? Num(string s)
     {
+        if (s.Length == 3 && s[0] == '\'' && s[2] == '\'') return s[1];   // 'x'
         if (s.StartsWith('-') && Num(s[1..]) is int neg) return -neg;
         if (Regex.IsMatch(s, @"^\$[0-9a-f]+$")) return Convert.ToInt32(s[1..], 16);
         if (Regex.IsMatch(s, @"^%[01]+$")) return Convert.ToInt32(s[1..], 2);
@@ -321,8 +346,10 @@ internal sealed class MiniZ80
             var line = body[pc++];
             var sp = line.IndexOf(' ');
             var op = sp < 0 ? line : line[..sp];
-            var arg = sp < 0 ? "" : line[(sp + 1)..].Replace(" ", "");
-            var args = arg.Split(',');
+            // 空白は引用符の外だけ落とす (CP ' ' の字を残す)。',' も引用符の外だけで分ける
+            var arg = sp < 0 ? "" : Regex.Replace(line[(sp + 1)..], "('[^']*')|\\s+", m => m.Groups[1].Success ? m.Value : "");
+            var args = Regex.Matches(arg, "(?:'[^']*'|[^,'])+").Select(m => m.Value).ToArray();
+            if (args.Length == 0) args = new[] { "" };
             if (sp < 0 && labels.ContainsKey(op.TrimEnd(':')))
             {
                 OnLabel?.Invoke(op.TrimEnd(':'));
