@@ -58,6 +58,10 @@ public class EnvironmentLoader
             config.StackSize = raw.StackSize!.Value;
         }
 
+        // 実行部の番地 (run_org)。SLANGINIT の後ろをこの番地で動く形に組む
+        if (!string.IsNullOrEmpty(raw.RunOrg))
+            config.RunOrg = ParseAddress(raw.RunOrg);
+
         // コード領域の読取専用フラグ（ROM環境）
         config.CodeReadonly = raw.CodeReadonly;
 
@@ -542,6 +546,9 @@ public class EnvironmentLoader
 
         [YamlMember(Alias = "stack_size")]
         public int? StackSize { get; set; }
+
+        [YamlMember(Alias = "run_org")]
+        public string? RunOrg { get; set; }
 
         [YamlMember(Alias = "norom")]
         public bool NoRom { get; set; }

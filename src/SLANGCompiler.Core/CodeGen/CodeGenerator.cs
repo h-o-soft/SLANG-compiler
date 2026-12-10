@@ -370,8 +370,9 @@ public class CodeGenerator
         {
             _e.Instruction("ORG", $"${_module.OrgAddress.Value:X4}");
         }
-        // コードの始まり (slangbuild の置き場の検査が使う。終わりは SLANG_PROG_END)。env に置き場の範囲のあるときだけ
-        if (_envConfig?.AreaEnd != null)
+        // コードの始まり (slangbuild の置き場の検査が使う。終わりは SLANG_PROG_END)。env に置き場の範囲のあるときだけ。
+        // run_org のある env では、実行部の頭 (SLANGINIT の後ろの ORG の所) に置く
+        if (_envConfig?.AreaEnd != null && _envConfig.RunOrg == null)
             _e.Label("__CODE__");
 
         if (_envConfig != null)
@@ -417,6 +418,7 @@ public class CodeGenerator
                         _e.Raw(line);
                 }
             }
+            EmitRunOrgSplit();
         }
         else
         {
@@ -833,6 +835,22 @@ public class CodeGenerator
         }
         if (byteRun.Count > 0)
             _e.Raw($"\tDB\t{string.Join(",", byteRun.Select(b => $"${b:X2}"))}");
+    }
+
+    /// <summary>
+    /// env に run_org があれば、SLANGINIT の後ろを run_org で動く形にする。`SLANG_INIT_END` は SLANGINIT の終わり
+    /// (COM の中の実行部の頭)。ORG の 2 つ目はファイルの中の位置で、実行部は SLANGINIT のすぐ後ろに続けて書かれる。
+    /// 走るとき SLANGINIT が、SLANG_INIT_END〜 を run_org〜SLANG_PROG_END へ写す
+    /// </summary>
+    private void EmitRunOrgSplit()
+    {
+        if (_envConfig?.RunOrg is not int runOrg)
+            return;
+        var org = _module.OrgAddress ?? _envConfig.DefaultOrg;
+        _e.Label("SLANG_INIT_END");
+        _e.Instruction("ORG", $"${runOrg:X4},SLANG_INIT_END-${org:X4}");
+        if (_envConfig.AreaEnd != null)
+            _e.Label("__CODE__");
     }
 
     /// <summary><<CALLINITIALIZER>>の置換コードを生成</summary>

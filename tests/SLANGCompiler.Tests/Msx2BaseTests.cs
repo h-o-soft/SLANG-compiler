@@ -1,0 +1,414 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.RegularExpressions;
+using Xunit;
+
+namespace SLANGCompiler.Tests;
+
+/// <summary>
+/// msx2 の env の始まりと終わり (runtime/libmsx2_base.asm)。実行部を 4000H へ写す・TPA の検査・終わるときに戻す物
+/// (H.TIMI・PSG の音量・画面のモード・($0001))・MSX-DOS2 の中断のルーチン。断片を MiniZ80 で動かす
+/// </summary>
+public class Msx2BaseTests : IDisposable
+{
+    private readonly string _repo = TestTools.RepoRoot();
+    private readonly string _dir;
+
+    public Msx2BaseTests()
+    {
+        _dir = Path.Combine(Path.GetTempPath(), "slang_msx2base_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_dir);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, true); } catch { }
+    }
+
+    private const int InitEnd = 0x0180;   // COM の中の実行部の頭 (SLANG_INIT_END)
+    private const int Tpa = 0xD906;       // BDOS の入口 ((0006H))
+    private const int Wboot = 0xDA03;     // 始まりの ($0001)
+
+    private sealed class Dos
+    {
+        public int DosverB;                // _DOSVER が B に返す値
+        public int? Defab;                 // _DEFAB に渡された番地
+        public string? Message;            // STROUT (09H) で出した字
+        public bool MainCalled;
+        public byte[]? AtMain;             // MAIN を呼んだときのメモリー
+        public readonly List<string> Calls = new();
+    }
+
+    private List<string> SlangInit() => MiniZ80.Routine(_repo, "libmsx2_base.asm", "SLANGINIT")
+        .Where(l => l != "<<callinitializer>>").ToList();
+
+    private (MiniZ80 Cpu, byte[] Mem, Dos Dos) Machine(int progLen, int workLen, int dosverB = 2, int tpa = Tpa)
+    {
+        var mem = new byte[0x10000];
+        var dos = new Dos { DosverB = dosverB };
+        MiniZ80? self = null;
+        var cpu = new MiniZ80(mem)
+        {
+            SP = 0xF800,
+            LabelBase = 0xE000,
+            OnCall = (target, c) =>
+            {
+                if (target == "main")
+                {
+                    dos.MainCalled = true;
+                    dos.AtMain = (byte[])mem.Clone();
+                    return true;
+                }
+                if (target != "$0005") return false;
+                dos.Calls.Add($"{c.C:X2}");
+                switch (c.C)
+                {
+                    case 0x09:
+                    {
+                        var sb = new StringBuilder();
+                        for (var a = c.DE; mem[a] != '$'; a++) sb.Append((char)mem[a]);
+                        dos.Message = sb.ToString();
+                        return true;
+                    }
+                    case 0x6F: c.B = dos.DosverB; c.A = 0; return true;
+                    case 0x63: dos.Defab = c.DE; c.A = 0; return true;
+                }
+                return false;
+            },
+        };
+        self = cpu;
+        PlaceWork(cpu);
+        var progEnd = 0x4000 + progLen;
+        cpu.PlaceLabel("slang_init_end", InitEnd);
+        cpu.PlaceLabel("slang_prog_end", progEnd);
+        cpu.PlaceLabel("__work__", progEnd + 0x10);
+        cpu.PlaceLabel("__workend__", progEnd + 0x10 + workLen);
+        mem[0x0001] = Wboot & 0xFF; mem[0x0002] = Wboot >> 8;
+        mem[0x0006] = (byte)(tpa & 0xFF); mem[0x0007] = (byte)(tpa >> 8);
+        return (cpu, mem, dos);
+    }
+
+    private static byte Pattern(int i) => (byte)(i * 7 + 3);
+
+    /// <summary>控えの置き場 (MiniZ80 が自分で置くラベルは 4 バイトずつなので、5 バイトの H.TIMI の控えは決めて置く)</summary>
+    private static void PlaceWork(MiniZ80 cpu)
+    {
+        cpu.PlaceLabel("wbootbk", 0xEF00);
+        cpu.PlaceLabel("htimibk", 0xEF10);
+        cpu.PlaceLabel("scrmodbk", 0xEF20);
+        cpu.PlaceLabel("_ctcvec", 0xEF30);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0x100)]
+    [InlineData(0x3F00)]   // 写し元 (0180H〜407FH) と写し先 (4000H〜7EFFH) が重なる
+    [InlineData(0x8000)]
+    public void Copy_MovesTheRunPartTo4000(int len)
+    {
+        var (cpu, mem, dos) = Machine(len, 0x40);
+        for (var i = 0; i < len; i++) mem[InitEnd + i] = Pattern(i);
+        mem[InitEnd - 1] = 0x5A;
+        var progEnd = 0x4000 + len;
+        for (var a = progEnd; a < progEnd + 0x10; a++) mem[a] = 0xA5;   // 実行部と WORK の間
+
+        Assert.Equal("msx2exit", cpu.Run(SlangInit()));
+
+        Assert.True(dos.MainCalled);
+        var m = dos.AtMain!;
+        for (var i = 0; i < len; i++) Assert.True(m[0x4000 + i] == Pattern(i), $"4000H+{i:X}");
+        Assert.Equal(0x5A, m[InitEnd - 1]);
+        for (var a = progEnd; a < progEnd + 0x10; a++) Assert.Equal(0xA5, m[a]);
+    }
+
+    [Theory]
+    [InlineData(-1, true)]
+    [InlineData(0, true)]      // __WORKEND__ + 512 が (0006H) ちょうど
+    [InlineData(1, false)]
+    [InlineData(0x100, false)]
+    public void TpaCheck_BeforeCopying(int over, bool fits)
+    {
+        // __WORKEND__ = (0006H) - 512 + over
+        var workEnd = Tpa - 512 + over;
+        var progLen = workEnd - 0x10 - 0x40 - 0x4000;
+        var (cpu, mem, dos) = Machine(progLen, 0x40);
+        for (var a = 0x4000; a < 0x10000; a++) mem[a] = Pattern(a);
+        mem[0x0006] = Tpa & 0xFF; mem[0x0007] = Tpa >> 8;
+        var before = (byte[])mem.Clone();
+
+        var to = cpu.Run(SlangInit());
+
+        if (fits)
+        {
+            Assert.Equal("msx2exit", to);
+            Assert.True(dos.MainCalled);
+            return;
+        }
+        Assert.Equal("0", to);
+        Assert.False(dos.MainCalled);
+        Assert.Contains("not enough memory", dos.Message);
+        Assert.Equal(new[] { "09" }, dos.Calls);                 // 字を出すだけ
+        for (var a = 0x4000; a < 0x10000; a++)                  // 写し先も DOS の領域も書かない
+            if (a is < 0xE000 or >= 0xF000)                     // (E000H〜 は MiniZ80 が字の置き場に使う)
+                Assert.True(mem[a] == before[a], $"{a:X4} が変わった");
+        Assert.Equal(Wboot, mem[1] | mem[2] << 8);
+    }
+
+    [Fact]
+    public void TpaCheck_WorkEndNearFFFF_DoesNotWrap()
+    {
+        var (cpu, mem, dos) = Machine(0xBE00, 0x40, tpa: 0xFFFF);   // __WORKEND__ = FE50H (+512 で 1 周する)
+        Assert.Equal("0", cpu.Run(SlangInit()));
+        Assert.False(dos.MainCalled);
+    }
+
+    [Theory]
+    [InlineData(2, true)]     // MSX-DOS2・Nextor
+    [InlineData(3, true)]
+    [InlineData(1, false)]    // LSX-Dodgers (BC = 011DH)
+    [InlineData(0, false)]    // MSX-DOS1・似非DOS
+    public void Start_SavesWhatExitRestores_AndRegistersAbortOnDos2(int dosverB, bool dos2)
+    {
+        var (cpu, mem, dos) = Machine(0x100, 0x40, dosverB);
+        var hook = new byte[] { 0xC3, 0x34, 0x12, 0xC9, 0xC9 };
+        hook.CopyTo(mem, 0xFD9F);
+        mem[0xFCAF] = 1;
+
+        Assert.Equal("msx2exit", cpu.Run(SlangInit()));
+        var m = dos.AtMain!;
+
+        Assert.Equal(Wboot, m[cpu.LabelAddress("wbootbk")] | m[cpu.LabelAddress("wbootbk") + 1] << 8);
+        var h = cpu.LabelAddress("htimibk");
+        Assert.Equal(hook, m[h..(h + 5)]);
+        Assert.Equal(1, m[cpu.LabelAddress("scrmodbk")]);
+        Assert.Equal(cpu.LabelAddress("msx2exit"), m[1] | m[2] << 8);   // ウォームブートも戻しを通る
+        if (dos2) Assert.Equal(cpu.LabelAddress("msx2abort"), dos.Defab);
+        else Assert.Null(dos.Defab);
+    }
+
+    private (MiniZ80 Cpu, byte[] Mem, List<(int Port, int Value)> Outs, List<(int Ix, int A)> Bios) ExitMachine(int scrNow, int scrSaved)
+    {
+        var mem = new byte[0x10000];
+        var outs = new List<(int, int)>();
+        var bios = new List<(int, int)>();
+        var cpu = new MiniZ80(mem)
+        {
+            SP = 0xF800,
+            LabelBase = 0xE000,
+            OnOut = (port, a) => outs.Add((port & 0xFF, a)),
+            OnCall = (target, c) =>
+            {
+                if (target != "$001c") return false;
+                bios.Add((c.IX, c.A));
+                return true;
+            },
+        };
+        PlaceWork(cpu);
+        var h = cpu.LabelAddress("htimibk");
+        new byte[] { 0xC9, 0xC9, 0xC9, 0xC9, 0xC9 }.CopyTo(mem, h);
+        new byte[] { 0xC3, 0x00, 0x50, 0x00, 0x00 }.CopyTo(mem, 0xFD9F);   // ドライバが差し込んだまま
+        var w = cpu.LabelAddress("wbootbk");
+        mem[w] = Wboot & 0xFF; mem[w + 1] = Wboot >> 8;
+        mem[cpu.LabelAddress("scrmodbk")] = (byte)scrSaved;
+        mem[0xFCAF] = (byte)scrNow;
+        mem[0xFCC0] = 0x00; mem[0xFCC1] = 0x80;
+        return (cpu, mem, outs, bios);
+    }
+
+    private List<string> ExitPieces() => MiniZ80.Fragments(_repo, "libmsx2_base.asm", "MSX2EXIT", "MSX2ABORT", "MSX2RESTORE");
+
+    private static void AssertRestored(byte[] mem, List<(int Port, int Value)> outs)
+    {
+        Assert.Equal(new byte[] { 0xC9, 0xC9, 0xC9, 0xC9, 0xC9 }, mem[0xFD9F..0xFDA4]);
+        Assert.Equal(new (int, int)[] { (0xA0, 8), (0xA1, 0), (0xA0, 9), (0xA1, 0), (0xA0, 10), (0xA1, 0) }, outs);
+    }
+
+    [Theory]
+    [InlineData(2, 0, true)]    // SCREEN 2 のまま終わる → SCREEN 0 に戻す
+    [InlineData(0, 0, false)]   // テキストのまま → 画面を消さない
+    [InlineData(1, 1, false)]
+    public void Exit_RestoresHookPsgScreenAndWboot(int scrNow, int scrSaved, bool chgmod)
+    {
+        var (cpu, mem, outs, bios) = ExitMachine(scrNow, scrSaved);
+        Assert.Equal("0", cpu.Run(ExitPieces(), "msx2exit"));
+        AssertRestored(mem, outs);
+        Assert.Equal(Wboot, mem[1] | mem[2] << 8);
+        if (chgmod) Assert.Equal((0x005F, scrSaved), Assert.Single(bios));
+        else Assert.Empty(bios);
+    }
+
+    [Fact]
+    public void Abort_RestoresAndReturnsWithAAndBKept()
+    {
+        var (cpu, mem, outs, bios) = ExitMachine(2, 0);
+        mem[1] = 0x11; mem[2] = 0x22;
+        cpu.A = 0x9E; cpu.B = 0x5C; cpu.C = 0x33; cpu.DE = 0x4455; cpu.HL = 0x6677;
+        Assert.Null(cpu.Run(ExitPieces(), "msx2abort"));   // RET で戻る (JP 0 しない。SP は呼ぶ前と同じ)
+        Assert.Equal((0x9E, 0x5C, 0x33, 0x4455, 0x6677), (cpu.A, cpu.B, cpu.C, cpu.DE, cpu.HL));
+        AssertRestored(mem, outs);
+        Assert.Equal((0x005F, 0), Assert.Single(bios));
+        Assert.Equal(0x2211, mem[1] | mem[2] << 8);       // ($0001) は DOS に任せる
+    }
+
+    /// <summary>1 行入力は、入力の間だけ ($0001) を自分の行き先にし、終わったら WBOOTBK でなく終わりの戻しへ向け直す</summary>
+    [Fact]
+    public void Getl_PointsWbootBackToExit()
+    {
+        var body = MiniZ80.Routine(_repo, "libmsx2_base.asm", "sGETL");
+        Assert.DoesNotContain(body, l => l == "ld (wbootbk),hl");
+        Assert.DoesNotContain(body, l => l == "ld hl,(wbootbk)");
+        var set = body.FindLastIndex(l => l == "ld (00001h),hl");
+        Assert.Equal("ld hl,msx2exit", body[set - 1]);
+    }
+
+    /// <summary>
+    /// 断片を先にまとめてからリンクする使い方でも扱える形: SLANGINIT に #IF と ORG が無く、
+    /// リンクで決まる名前は「名前 ± 定数」の形だけ (2 つの名前の差を使わない)
+    /// </summary>
+    [Fact]
+    public void SlangInit_UsesOnlyNamePlusConstant()
+    {
+        var body = MiniZ80.Routine(_repo, "libmsx2_base.asm", "SLANGINIT");
+        var names = new[] { "slang_prog_end", "slang_init_end", "__work__", "__workend__", "__iywork" };
+        foreach (var l in body)
+        {
+            Assert.False(l.StartsWith("#if") || l.StartsWith("org "), l);
+            var used = names.Count(n => Regex.IsMatch(l, $@"(?<![\w.]){n}(?![\w])"));
+            Assert.True(used <= 1, $"2 つの名前を使う式: {l}");
+        }
+        foreach (var f in new[] { "libmsx2_base.asm" })
+            Assert.DoesNotContain("MSXROMADR", File.ReadAllText(Path.Combine(_repo, "runtime", f)));
+    }
+
+    private (int Code, string Output) Run(string file, params string[] args)
+    {
+        var psi = new ProcessStartInfo(file)
+        {
+            WorkingDirectory = _repo,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var proc = Process.Start(psi)!;
+        var so = proc.StandardOutput.ReadToEndAsync();
+        var se = proc.StandardError.ReadToEndAsync();
+        Assert.True(proc.WaitForExit(180_000), $"{file} timed out");
+        return (proc.ExitCode, so.Result + "\n" + se.Result);
+    }
+
+    private string Build(string env, string name, string source)
+    {
+        var asmTool = Path.Combine(_repo, "tools", OperatingSystem.IsWindows() ? "AILZ80ASM.exe" : "AILZ80ASM");
+        Skip.IfNot(File.Exists(asmTool), "AILZ80ASM がない (make setup-tools で取得)");
+        var sl = Path.Combine(_dir, $"{name}_{env}.SL");
+        var asm = Path.ChangeExtension(sl, ".ASM");
+        var bin = Path.ChangeExtension(sl, ".bin");
+        File.WriteAllText(sl, (env == "msxlsx" ? "CONST ASM MSXROMADR = 0;\n" : "") + source);
+        var (code, output) = Run(TestTools.SlangcPath, "-E", env, sl, "-o", asm);
+        Assert.True(code == 0, output);
+        (code, output) = Run(asmTool, "-i", asm, "-bin", bin, "-f");
+        Assert.True(code == 0 && File.Exists(bin), output);
+        Assert.DoesNotMatch(new Regex(@"\sE\d{4}:"), output);
+        return File.ReadAllText(asm);
+    }
+
+    private const string Hello = "MAIN()\nBEGIN\n  PRINT(\"HI\", /);\nEND;\n";
+
+    /// <summary>msx2 の ASM は SLANGINIT の後ろで 4000H の ORG に切り替わり、__CODE__ はその後ろ</summary>
+    [SkippableFact]
+    public void Msx2_SplitsAfterSlangInit()
+    {
+        var asm = Build("msx2", "HELLO", Hello);
+        Assert.Single(Regex.Matches(asm, @"(?m)^SLANG_INIT_END:"));
+        var split = Regex.Match(asm, @"(?m)^SLANG_INIT_END:\s*\n\s*ORG\s+\$4000,SLANG_INIT_END-\$0100\s*\n__CODE__:");
+        Assert.True(split.Success, "SLANG_INIT_END の後に ORG $4000 と __CODE__");
+        Assert.True(asm.IndexOf("CALL MAIN", StringComparison.Ordinal) < split.Index, "CALL MAIN は写す前の所 (SLANGINIT の中)");
+    }
+
+    /// <summary>run_org の無い env の ASM に、切り替えは出ない</summary>
+    [SkippableTheory]
+    [InlineData("lsx")]
+    [InlineData("x1")]
+    [InlineData("msxrom")]
+    [InlineData("zxn")]
+    public void OtherEnvs_DoNotSplit(string env)
+    {
+        var asm = Build(env, "HELLO", Hello);
+        Assert.DoesNotMatch(new Regex(@"(?m)^SLANG_INIT_END:"), asm);
+        Assert.DoesNotMatch(new Regex(@"(?m)^\s*ORG\s+\$4000,"), asm);
+    }
+
+    /// <summary>msx2 で、PSG・グラフィック・スプライトの関数を 1 つだけ使うプログラムが組める</summary>
+    [SkippableTheory]
+    [InlineData("msx2", "PSG_INIT()")]
+    [InlineData("msx2", "PSG_PLAY(0)")]
+    [InlineData("msx2", "PSG_PAUSE()")]
+    [InlineData("msx2", "PSG_END()")]
+    [InlineData("msx2", "MSX_SCREEN(2)")]
+    [InlineData("msx2", "MSX_CALLBIOS(0)")]
+    [InlineData("msx2", "STICK2(0)")]
+    [InlineData("msx2", "SPDRV_INITIALIZE()")]
+    [InlineData("msx2", "SPDRV_UPDATE()")]
+    [InlineData("msx2", "SPDRV2_FLIP()")]
+    [InlineData("msx2", "SCREEN(1,2)")]
+    [InlineData("msxrom", "PSG_SFX(0)")]
+    [InlineData("msxrom", "MSX_SCREEN(2)")]
+    [InlineData("msxrom", "SPDRV_INITIALIZE()")]
+    [InlineData("msxrom", "SCREEN(1,2)")]
+    public void OneFunctionAlone_Assembles(string env, string call)
+    {
+        Build(env, "ONE", $"VAR R;\nMAIN()\nBEGIN\n  R = {call};\nEND;\n");
+    }
+
+    /// <summary>
+    /// PSG_INIT: レジスタ 13〜0 をポートに直に書き (7 は B8H、ほかは 0)、最後にミキサーを BFH にする。
+    /// 書くのはいつも DI の中。H.TIMI をドライバに向け、元の 5 バイトを控える
+    /// </summary>
+    [Fact]
+    public void PsgInit_WritesRegistersThroughPortsWithInterruptsOff()
+    {
+        var mem = new byte[0x10000];
+        var outs = new List<(int Port, int Value)>();
+        MiniZ80? cpu = null;
+        cpu = new MiniZ80(mem)
+        {
+            SP = 0xF800,
+            LabelBase = 0xE000,
+            OnOut = (port, a) =>
+            {
+                Assert.False(cpu!.Iff, "割り込みを許したまま PSG に書いた");
+                outs.Add((port & 0xFF, a));
+            },
+        };
+        new byte[] { 0xC9, 0xC9, 0xC9, 0xC9, 0xC9 }.CopyTo(mem, 0xFD9F);
+        cpu.Iff = true;
+        var body = MiniZ80.Fragments(_repo, "libmsx_psg.asm", "PSG_BASE", "PSG_INIT", "PSG_PROC");
+        Assert.Null(cpu.Run(body, "psg_init"));
+
+        var regs = new List<(int, int)>();
+        for (var i = 0; i + 1 < outs.Count; i += 2)
+        {
+            Assert.Equal(0xA0, outs[i].Port);
+            Assert.Equal(0xA1, outs[i + 1].Port);
+            regs.Add((outs[i].Value, outs[i + 1].Value));
+        }
+        var expect = Enumerable.Range(0, 14).Reverse().Select(r => (r, r == 7 ? 0xB8 : 0)).ToList();
+        expect.Add((7, 0xBF));
+        Assert.Equal(expect, regs);
+        Assert.True(cpu.Iff);   // 戻るときは EI
+        Assert.Equal(0xC3, mem[0xFD9F]);
+        Assert.Equal(cpu.LabelAddress("sounddrv_exec"), mem[0xFDA0] | mem[0xFDA1] << 8);
+        var bk = cpu.LabelAddress("sounddrv_h_timi_backup");
+        Assert.Equal(new byte[] { 0xC9, 0xC9, 0xC9, 0xC9, 0xC9 }, mem[bk..(bk + 5)]);
+    }
+
+    /// <summary>PSG を BIOS でなくポートに直に書く (DOS の上ではページ 0 が BIOS でない)</summary>
+    [Fact]
+    public void Psg_DoesNotCallBiosDirectly()
+    {
+        var text = File.ReadAllText(Path.Combine(_repo, "runtime", "libmsx_psg.asm"));
+        Assert.DoesNotMatch(new Regex(@"(?im)^\s*(GICINI|WRTPSG)\s*:?\s*EQU"), text);
+        Assert.DoesNotMatch(new Regex(@"(?im)^\s*CALL\s+GICINI"), text);
+    }
+}

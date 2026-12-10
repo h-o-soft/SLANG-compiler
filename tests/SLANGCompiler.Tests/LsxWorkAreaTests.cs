@@ -100,11 +100,14 @@ BEGIN
 END;
 ";
 
-    /// <summary>INKEY(0) を使うプログラムが各 env で組めて、GETKY_DOINIT が入り、固定の $EE92 を読まない</summary>
+    /// <summary>
+    /// INKEY(0) を使うプログラムが各 env で組めて、GETKY_DOINIT が入り、固定の $EE92 を読まない。
+    /// msx2 は MSX の DOS 用の base (libmsx2_base) で、LSX-Dodgers の押しているキーを読まない
+    /// (MSX 版の LSX-Dodgers はそこを書かない)
+    /// </summary>
     [Theory]
     [InlineData("lsx")]
     [InlineData("x1")]
-    [InlineData("msx2")]
     [InlineData("cpm")]
     public void InkeyProgram_UsesWorkAreaNotFixedAddress(string env)
     {

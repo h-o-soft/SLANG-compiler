@@ -222,10 +222,16 @@ internal sealed class MiniZ80
     {
         if (IsReg8(s)) return Get8(s);
         if (Num(s) is int n) return n & 0xFF;
-        if (ConstExpr.IsMatch(s) && Eval(s) is int e) return e & 0xFF;
+        if (ConstValue(s) is int e) return e & 0xFF;
         throw new Xunit.Sdk.XunitException($"知らない命令: {line}");
     }
-    private static readonly Regex ConstExpr = new(@"^[$%]?[0-9a-f]+h?([+\-*][$%]?[0-9a-f]+h?)+$", RegexOptions.Compiled);
+
+    /// <summary>数と EQU の定数と + - * だけの式の値 (ラベルの番地を含む式は null)</summary>
+    private int? ConstValue(string s)
+    {
+        var tokens = Regex.Split(s, @"([+\-*])").Where(t => t != "").ToList();
+        return tokens.Count > 0 && tokens.All(t => t is "+" or "-" or "*" || Num(t) != null || _equ.ContainsKey(t)) ? Eval(s) : null;
+    }
 
     private int Get16(string r) => r switch
     {
@@ -296,6 +302,11 @@ internal sealed class MiniZ80
             labels[name] = i;
             PlaceData(body, i, name);
         }
+        // データの置き場に属さない `名前 equ 数` (定数) も読む
+        foreach (var l in body)
+            if (EquLine.Match(l) is { Success: true } q && !_equ.ContainsKey(q.Groups[1].Value)
+                && ConstValue(q.Groups[2].Value.Replace(" ", "")) is int qv)
+                _equ[q.Groups[1].Value] = qv;
         var sp0 = SP;
         var depth = 0; // 本体の中の CALL の深さ
         var steps = 0;
@@ -360,6 +371,15 @@ internal sealed class MiniZ80
                 case "ld" when args.Length == 2:
                     Ld(args[0], args[1], line);
                     break;
+                case "sub" when args.Length == 1:
+                    {
+                        var v = Operand8(args[0], line);
+                        var r = A - v;
+                        S = (r & 0x80) != 0; Z = (r & 0xFF) == 0; Cy = r < 0;
+                        PV = ((A ^ v) & (A ^ r) & 0x80) != 0;
+                        A = r & 0xFF;
+                        break;
+                    }
                 case "cp" when args.Length == 1:
                     {
                         var v = Operand8(args[0], line);
@@ -509,6 +529,17 @@ internal sealed class MiniZ80
                     } while (BC != 0);
                     PV = false;
                     break;
+                case "lddr" when arg == "":
+                    // BC = 0 で入ると 65536 回 (後ろから写す)
+                    do
+                    {
+                        Write(DE, Read(HL));
+                        DE = DE - 1;
+                        HL = HL - 1;
+                        BC = BC - 1;
+                    } while (BC != 0);
+                    PV = false;
+                    break;
                 default:
                     throw new Xunit.Sdk.XunitException($"知らない命令: {line}");
             }
@@ -516,6 +547,18 @@ internal sealed class MiniZ80
         throw new Xunit.Sdk.XunitException("RET に来ないまま終わった");
     }
 
+    /// <summary>DB・DW の並び。`"..."` は 1 字ずつの数にする (中に `,` を持たない文字列だけ。字は小文字になっている)</summary>
+    private static IEnumerable<string> DataItems(string list)
+    {
+        foreach (Match m in Regex.Matches(list, "\"[^\"]*\"|[^,]+"))
+        {
+            var v = m.Value.Trim();
+            if (v.StartsWith('"'))
+                foreach (var ch in v[1..^1]) yield return ((int)ch).ToString();
+            else if (v != "")
+                yield return v.Replace(" ", "");
+        }
+    }
     private static bool IsDataLine(string l) => (l.StartsWith("db ") && !l.StartsWith("db $ed,$92,")) || l.StartsWith("dw ");
     private static readonly Regex EquLine = new(@"^([a-z_.][\w.]*):? equ (.+)$", RegexOptions.Compiled);
 
@@ -540,7 +583,7 @@ internal sealed class MiniZ80
             if (EquLine.Match(l) is { Success: true } e) { equs.Add((e.Groups[1].Value, e.Groups[2].Value.Replace(" ", ""), size)); continue; }
             if (!IsDataLine(l)) break;
             var isDw = l.StartsWith("dw ");
-            foreach (var v in l[3..].Replace(" ", "").Split(','))
+            foreach (var v in DataItems(l[3..]))
             {
                 items.Add((v, isDw));
                 size += isDw ? 2 : 1;
@@ -611,7 +654,7 @@ internal sealed class MiniZ80
             }
         }
         if (dst == "a" && LabelRef(src) is int sa) { A = Read(sa); return; }
-        if (IsReg16(dst) && LabelRef(src) is int sa16) { Set16(dst, Read(sa16) | (Read(sa16 + 1) << 8)); return; }
+        if ((IsReg16(dst) || dst is "ix" or "iy") && LabelRef(src) is int sa16) { Set16(dst, Read(sa16) | (Read(sa16 + 1) << 8)); return; }
         if (dst == "a" && src == "i")
         {
             // I は 0 のまま。P/V = IFF2
@@ -623,6 +666,7 @@ internal sealed class MiniZ80
         if (dst == "a" && src == "(de)") { A = Read(DE); return; }
         if (IsReg8(dst) && IsReg8(src)) { Set8(dst, Get8(src)); return; }
         if (IsReg8(dst) && Num(src) is int n8) { Set8(dst, n8); return; }
+        if (IsReg8(dst) && dst != "(hl)" && ConstValue(src) is int c8) { Set8(dst, c8); return; }
         if ((IsReg16(dst) || dst is "ix" or "iy") && Num(src) is int n16) { Set16(dst, n16); return; }
         if ((IsReg16(dst) || dst is "ix" or "iy") && IsName(src) && !_equ.ContainsKey(src)) { Set16(dst, LabelAddress(src)); return; }
         if ((IsReg16(dst) || dst is "ix" or "iy") && Eval(src) is int e16) { Set16(dst, e16); return; }
@@ -634,9 +678,11 @@ internal sealed class MiniZ80
     /// <summary>`(ラベル)` か `(ラベル+n)` ならその番地。レジスターの `(hl)` などは null</summary>
     private int? LabelRef(string s)
     {
+        if (PortRe.Match(s) is { Success: true } p && Num(p.Groups[1].Value) is int addr) return addr & 0xFFFF;   // (数)
         var m = LabelRefRe.Match(s);
         if (!m.Success || m.Groups[1].Value is "hl" or "de" or "bc" or "sp" or "ix" or "iy" or "c") return null;
         var off = m.Groups[2].Success ? int.Parse(m.Groups[2].Value) : 0;
-        return (LabelAddress(m.Groups[1].Value) + off) & 0xFFFF;
+        var name = m.Groups[1].Value;
+        return ((_equ.TryGetValue(name, out var q) ? q : LabelAddress(name)) + off) & 0xFFFF;
     }
 }
