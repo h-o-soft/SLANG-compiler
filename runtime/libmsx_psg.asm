@@ -22,12 +22,11 @@ FORCLR:       EQU $F3E9   ; 前景色
 BAKCLR:       EQU $F3EA   ; 背景色
 BDRCLR:       EQU $F3EB   ; 周辺色
 INTCNT:       EQU $FCA2   ; システムで1/60秒でインクリメントするワークエリア
-H_TIMI:       EQU $FD9F   ; 垂直帰線割り込みフック
 
 
 ; @name PSG_INIT
 ; @resident shared
-; @calls PSG_BASE,PSG_PROC
+; @calls PSG_BASE,PSG_PROC,MSXTIMIHOOK
 ; @lib PSGLIB
 ; ====================================================================================================
 ; DRIVER INITIALIZE
@@ -54,17 +53,10 @@ SOUNDDRV_INIT_1B:
     SUB 1
     JR NC,SOUNDDRV_INIT_1
 
-    ; ■H.TIMIバックアップ
-    LD HL,H_TIMI                    ; 転送元
-    LD DE,SOUNDDRV_H_TIMI_BACKUP    ; 転送先
-    LD BC,5                         ; 転送バイト数
-    LDIR
-
-    ; ■H.TIMI書き換え
-    LD A,$C3                        ; JP
+    ; ■H.TIMI から呼ぶようにする (env の土台の MSXTIMIHOOK。元の H.TIMI へは、そちらが続ける。
+    ;   2 回目の PSG_INIT では、差し込み直さない)
     LD HL,SOUNDDRV_EXEC             ; サウンドドライバのアドレス
-    LD (H_TIMI+0),A
-    LD (H_TIMI+1),HL
+    CALL !MSXTIMIHOOK
 
     ; ■音を出す設定
 	LD A,7			                ; PSGレジスタ番号=7(チャンネル設定)
@@ -396,7 +388,7 @@ SOUNDDRV_RESUME_EXIT:
 ; @resident shared
 ; @calls PSG_BASE
 ; @lib PSGLIB
-; @works SOUNDDRV_H_TIMI_BACKUP:5,SOUNDDRV_STATE:1,SOUNDDRV_WK_MIXING_TONE:1,SOUNDDRV_WK_MIXING_NOISE:1,SOUNDDRV_BGMWK:48,SOUNDDRV_DUMMYWK:16,SOUNDDRV_SFXWK:48
+; @works SOUNDDRV_STATE:1,SOUNDDRV_WK_MIXING_TONE:1,SOUNDDRV_WK_MIXING_NOISE:1,SOUNDDRV_BGMWK:48,SOUNDDRV_DUMMYWK:16,SOUNDDRV_SFXWK:48
     RET
 
 ; ----------------------------------------------------------------------------------------------------
@@ -442,8 +434,7 @@ SOUNDDRV_EXEC_L1:
     CALL SOUNDDRV_SETPSG_MIXING     ; ミキシング(PSGレジスタ7)設定処理
 
 SOUNDDRV_EXIT:
-;    RET
-    JP SOUNDDRV_H_TIMI_BACKUP
+    RET
 
 ; ----------------------------------------------------------------------------------------------------
 ; 一時停止中の処理
@@ -922,17 +913,14 @@ SOUNDDRV_TONETBL:
 
 ; @name PSG_END
 ; @resident shared
-; @calls PSG_BASE,PSG_PROC,PSG_STOP
+; @calls PSG_BASE,PSG_PROC,PSG_STOP,MSXTIMIUNHOOK
 ; @lib PSGLIB
     DI
 
     CALL PSG_STOP
 
     ; ■H.TIMIを戻す
-    LD HL,SOUNDDRV_H_TIMI_BACKUP
-    LD DE,H_TIMI
-    LD BC,5
-    LDIR
+    CALL !MSXTIMIUNHOOK
 
     EI
     RET

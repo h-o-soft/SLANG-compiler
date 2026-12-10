@@ -689,6 +689,7 @@ internal sealed class MiniZ80
             PV = Iff && !(LdAiMissesIff?.Invoke() ?? false);
             return;
         }
+        if (dst == "sp" && src == "hl") { SP = HL; return; }
         if (dst == "(de)" && src == "a") { Write(DE, A); return; }
         if (dst == "a" && src == "(de)") { A = Read(DE); return; }
         if (IsReg8(dst) && IsReg8(src)) { Set8(dst, Get8(src)); return; }

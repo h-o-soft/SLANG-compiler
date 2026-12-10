@@ -1,0 +1,234 @@
+using Xunit;
+
+namespace SLANGCompiler.Tests;
+
+/// <summary>
+/// 組んだ機械語を動かす小さな Z80 (<see cref="MiniZ80"/> は ASM の文を動かすので、走るときに写して書き換える
+/// コードを試せない)。試すルーチンが使う命令だけを持ち、フラグは S・Z・C だけ。知らない命令が出たら試験を落とす。
+/// メモリーとポートは関数で渡す (スロットのまね)。<see cref="OnCall"/> は CALL の飛び先の番地で呼ばれ、true を返せば
+/// その CALL は済んだ物とする (BDOS・BIOS・ドライバのまね)
+/// </summary>
+internal sealed class Z80Bytes
+{
+    public int A, B, C, D, E, H, L, SP, PC, IX, IY;
+    public int A2, F2, B2, C2, D2, E2, H2, L2;
+    public bool S, Z, Cy, Iff;
+
+    public required Func<int, int> Read { get; init; }
+    public required Action<int, int> Write { get; init; }
+    public Func<int, int>? In { get; init; }
+    public Action<int, int>? Out { get; init; }
+    public Func<int, Z80Bytes, bool>? OnCall { get; init; }
+    public int MaxSteps { get; init; } = 1_000_000;
+
+    public int HL { get => H << 8 | L; set { H = value >> 8 & 0xFF; L = value & 0xFF; } }
+    public int DE { get => D << 8 | E; set { D = value >> 8 & 0xFF; E = value & 0xFF; } }
+    public int BC { get => B << 8 | C; set { B = value >> 8 & 0xFF; C = value & 0xFF; } }
+    private int F
+    {
+        get => (S ? 0x80 : 0) | (Z ? 0x40 : 0) | (Cy ? 1 : 0);
+        set { S = (value & 0x80) != 0; Z = (value & 0x40) != 0; Cy = (value & 1) != 0; }
+    }
+
+    private int Fetch() { var v = Read(PC); PC = PC + 1 & 0xFFFF; return v; }
+    private int Fetch16() { var lo = Fetch(); return Fetch() << 8 | lo; }
+    private int Read16(int a) => Read(a) | Read(a + 1 & 0xFFFF) << 8;
+    private void Write16(int a, int v) { Write(a, v & 0xFF); Write(a + 1 & 0xFFFF, v >> 8 & 0xFF); }
+    public void Push(int v) { SP = SP - 2 & 0xFFFF; Write16(SP, v); }
+    public int Pop() { var v = Read16(SP); SP = SP + 2 & 0xFFFF; return v; }
+
+    /// <summary>
+    /// at から呼ぶ (戻り番地を積んで飛ぶ)。積んだ所まで RET で戻ったら null、HALT に来たらその番地を返す
+    /// </summary>
+    public int? Call(int at)
+    {
+        var sp0 = SP;
+        Push(0);
+        PC = at;
+        for (var steps = 0; ; steps++)
+        {
+            Assert.True(steps < MaxSteps, "終わらない");
+            if (SP == sp0 && PC == 0) return null;
+            var pc = PC;
+            if (!Step()) return pc;
+        }
+    }
+
+    private int Reg(int r) => r switch
+    {
+        0 => B, 1 => C, 2 => D, 3 => E, 4 => H, 5 => L, 6 => Read(HL), _ => A,
+    };
+
+    private void SetReg(int r, int v)
+    {
+        v &= 0xFF;
+        switch (r)
+        {
+            case 0: B = v; break;
+            case 1: C = v; break;
+            case 2: D = v; break;
+            case 3: E = v; break;
+            case 4: H = v; break;
+            case 5: L = v; break;
+            case 6: Write(HL, v); break;
+            default: A = v; break;
+        }
+    }
+
+    private int Pair(int p) => p switch { 0 => BC, 1 => DE, 2 => HL, _ => SP };
+
+    private void SetPair(int p, int v)
+    {
+        v &= 0xFFFF;
+        switch (p)
+        {
+            case 0: BC = v; break;
+            case 1: DE = v; break;
+            case 2: HL = v; break;
+            default: SP = v; break;
+        }
+    }
+
+    private bool Cond(int cc) => cc switch
+    {
+        0 => !Z, 1 => Z, 2 => !Cy, 3 => Cy, 6 => !S, 7 => S,
+        _ => throw new Xunit.Sdk.XunitException($"扱えない条件 {cc}"),
+    };
+
+    private void Alu(int op, int v)
+    {
+        int r;
+        switch (op)
+        {
+            case 0: r = A + v; Cy = r > 0xFF; A = r & 0xFF; break;        // ADD
+            case 2: r = A - v; Cy = r < 0; A = r & 0xFF; break;           // SUB
+            case 4: A &= v; Cy = false; break;                            // AND
+            case 5: A ^= v; Cy = false; break;                            // XOR
+            case 6: A |= v; Cy = false; break;                            // OR
+            case 7: r = A - v; Cy = r < 0; S = (r & 0x80) != 0; Z = (r & 0xFF) == 0; return;  // CP
+            default: throw new Xunit.Sdk.XunitException($"扱えない演算 {op}");
+        }
+        S = (A & 0x80) != 0; Z = A == 0;
+    }
+
+    private void Call16(int to)
+    {
+        if (OnCall != null && OnCall(to, this)) return;
+        Push(PC);
+        PC = to;
+    }
+
+    /// <summary>1 命令。HALT なら false</summary>
+    private bool Step()
+    {
+        var op = Fetch();
+        switch (op)
+        {
+            case 0x00: return true;
+            case 0x76: PC = PC - 1 & 0xFFFF; return false;
+            case 0x07: Cy = (A & 0x80) != 0; A = (A << 1 | (Cy ? 1 : 0)) & 0xFF; return true;   // RLCA
+            case 0x0F: Cy = (A & 1) != 0; A = A >> 1 | (Cy ? 0x80 : 0); return true;          // RRCA
+            case 0x08: (A, A2) = (A2, A); { var f = F; F = F2; F2 = f; } return true;        // EX AF,AF'
+            case 0xD9:
+                (B, B2) = (B2, B); (C, C2) = (C2, C); (D, D2) = (D2, D);
+                (E, E2) = (E2, E); (H, H2) = (H2, H); (L, L2) = (L2, L); return true;      // EXX
+            case 0x18: { var e = (sbyte)Fetch(); PC = PC + e & 0xFFFF; return true; }
+            case 0x20 or 0x28 or 0x30 or 0x38:
+                { var e = (sbyte)Fetch(); if (Cond(op >> 3 & 3)) PC = PC + e & 0xFFFF; return true; }
+            case 0x22: Write16(Fetch16(), HL); return true;
+            case 0x2A: HL = Read16(Fetch16()); return true;
+            case 0x32: Write(Fetch16(), A); return true;
+            case 0x3A: A = Read(Fetch16()); return true;
+            case 0x2F: A ^= 0xFF; return true;                                                 // CPL
+            case 0xC3: PC = Fetch16(); return true;
+            case 0xCD: { var to = Fetch16(); Call16(to); return true; }
+            case 0xC9: PC = Pop(); return true;
+            case 0xD3: Out!(Fetch(), A); return true;
+            case 0xDB: A = In!(Fetch()) & 0xFF; return true;
+            case 0xE3: { var v = Read16(SP); Write16(SP, HL); HL = v; return true; }        // EX (SP),HL
+            case 0xE9: PC = HL; return true;                                                   // JP (HL)
+            case 0xEB: (D, H) = (H, D); (E, L) = (L, E); return true;                          // EX DE,HL
+            case 0xF3: Iff = false; return true;
+            case 0xFB: Iff = true; return true;
+            case 0xF5: Push(A << 8 | F); return true;
+            case 0xF1: { var v = Pop(); A = v >> 8; F = v & 0xFF; return true; }
+            case 0xCB:
+                {
+                    var o = Fetch();
+                    Assert.True((o & 0xC0) == 0x40, $"扱えない命令 CB {o:X2}");                // BIT b,r だけ
+                    Z = (Reg(o & 7) >> (o >> 3 & 7) & 1) == 0;
+                    return true;
+                }
+            case 0xED:
+                {
+                    var o = Fetch();
+                    switch (o)
+                    {
+                        case 0xB0:                                                             // LDIR
+                            do { Write(DE, Read(HL)); HL = HL + 1 & 0xFFFF; DE = DE + 1 & 0xFFFF; BC = BC - 1 & 0xFFFF; }
+                            while (BC != 0);
+                            return true;
+                        case 0x42 or 0x52 or 0x62 or 0x72:                                    // SBC HL,rr
+                            {
+                                var r = HL - Pair(o >> 4 & 3) - (Cy ? 1 : 0);
+                                Cy = r < 0; HL = r & 0xFFFF; Z = HL == 0; S = (HL & 0x8000) != 0;
+                                return true;
+                            }
+                        case 0x43 or 0x53 or 0x73: Write16(Fetch16(), Pair(o >> 4 & 3)); return true;  // LD (nn),rr
+                        case 0x4B or 0x5B or 0x7B: SetPair(o >> 4 & 3, Read16(Fetch16())); return true; // LD rr,(nn)
+                    }
+                    throw new Xunit.Sdk.XunitException($"扱えない命令 ED {o:X2} ({PC - 2:X4})");
+                }
+            case 0xDD or 0xFD:
+                {
+                    var o = Fetch();
+                    var ix = op == 0xDD;
+                    int Get() => ix ? IX : IY;
+                    void Set(int v) { if (ix) IX = v & 0xFFFF; else IY = v & 0xFFFF; }
+                    switch (o)
+                    {
+                        case 0x21: Set(Fetch16()); return true;
+                        case 0x2A: Set(Read16(Fetch16())); return true;
+                        case 0xE5: Push(Get()); return true;
+                        case 0xE1: Set(Pop()); return true;
+                    }
+                    throw new Xunit.Sdk.XunitException($"扱えない命令 {op:X2} {o:X2}");
+                }
+        }
+        switch (op & 0xC0)
+        {
+            case 0x00:
+                switch (op & 0x0F)
+                {
+                    case 0x01: SetPair(op >> 4, Fetch16()); return true;                    // LD rr,nn
+                    case 0x03: SetPair(op >> 4, Pair(op >> 4) + 1); return true;            // INC rr
+                    case 0x0B: SetPair(op >> 4, Pair(op >> 4) - 1); return true;            // DEC rr
+                    case 0x09:                                                              // ADD HL,rr
+                        {
+                            var r = HL + Pair(op >> 4);
+                            Cy = r > 0xFFFF; HL = r & 0xFFFF; return true;
+                        }
+                }
+                switch (op & 7)
+                {
+                    case 4: { var v = Reg(op >> 3 & 7) + 1 & 0xFF; SetReg(op >> 3 & 7, v); Z = v == 0; S = (v & 0x80) != 0; return true; }
+                    case 5: { var v = Reg(op >> 3 & 7) - 1 & 0xFF; SetReg(op >> 3 & 7, v); Z = v == 0; S = (v & 0x80) != 0; return true; }
+                    case 6: SetReg(op >> 3 & 7, Fetch()); return true;                      // LD r,n
+                }
+                break;
+            case 0x40: SetReg(op >> 3 & 7, Reg(op & 7)); return true;                      // LD r,r'
+            case 0x80: Alu(op >> 3 & 7, Reg(op & 7)); return true;
+            case 0xC0:
+                switch (op & 7)
+                {
+                    case 0: if (Cond(op >> 3 & 7)) PC = Pop(); return true;                 // RET cc
+                    case 1: { var v = Pop(); if ((op >> 4 & 3) == 3) { A = v >> 8; F = v & 0xFF; } else SetPair(op >> 4 & 3, v); return true; }
+                    case 2: { var to = Fetch16(); if (Cond(op >> 3 & 7)) PC = to; return true; }  // JP cc
+                    case 5: Push(Pair(op >> 4 & 3)); return true;                           // PUSH rr (AF は上)
+                    case 6: Alu(op >> 3 & 7, Fetch()); return true;                         // ALU n
+                }
+                break;
+        }
+        throw new Xunit.Sdk.XunitException($"扱えない命令 {op:X2} ({PC - 1:X4})");
+    }
+}

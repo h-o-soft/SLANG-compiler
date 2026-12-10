@@ -24,9 +24,9 @@ MSX_GRPINIT()
     // VDPのみをGRAPHIC1モード（SCREEN 2）にする
     MSX_CALLBIOS(SETGRP);
 
-    // F920Hの中の0x1BBFからデフォルトフォントを拾って定義する
-    MSX_VWRITE(MEMW[0xF920], 0x0800, 0x800);
-    MSX_VWRITE(MEMW[0xF920], 0x1000, 0x800);
+    // BIOS の字の形 (CGTABL、F920H の番地) を写す。ROM の中身なので MSX_VWRITE_BIOS
+    MSX_VWRITE_BIOS(MEMW[0xF920], 0x0800, 0x800);
+    MSX_VWRITE_BIOS(MEMW[0xF920], 0x1000, 0x800);
 
     // カラーテーブルの前景色を15(白)、背景色を0(黒)にする
     MSX_VFILL(MODE2_ATTR, 0xF0, 0x17FF);

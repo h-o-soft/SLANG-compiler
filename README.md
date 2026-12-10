@@ -152,13 +152,25 @@ MSX の DOS (MSX-DOS2・Nextor・MSX-DOS1・似非DOS など) の上で動く CO
   - `FDELETE`・`FRENAME`・`FFIRST`・`FNEXT` も使えます (どちらの DOS でも、今のフォルダの中だけ)。
   - ファイルの関数を使うプログラムは、両方の道を持つので、コードが約 470 バイト、WORK が約 300 バイト大きくなります (使わないプログラムは変わりません)。
 
-- **実行部は 4000H で動きます。** COM は 0100H から読まれ、始まりで実行部を 4000H へ写してから MAIN を呼びます。DOS の上で BIOS を呼ぶと、その間 0000H〜3FFFH が BIOS に替わる (割り込みから呼ばれる PSG のドライバも同じ) ためです。`CONST ASM MSXROMADR` は要りません。
-- **置ける大きさ:** 実行部・変数 (WORK)・スタック (512 バイト) が、4000H から TPA の上端 (Nextor で D905H) までに入る大きさ (約 38KB) です。slangbuild は D000H までに収まるかを調べます。走るときも、写す前に TPA に収まるかを調べ、収まらなければ `Not enough memory` を出して DOS に戻ります (何も写さず、何も書かない)。
+- **プログラムは 0100H から動きます。** `CONST ASM MSXROMADR` は要りません。
+- **置ける大きさ:**
+  - プログラム・変数 (WORK) が、0100H〜CDFFH (約 51KB) に入る大きさです。slangbuild がこれを調べます。
+  - 走るときは、TPA の上端 (Nextor で D905H) から、ランタイムの作業の場所 (256 バイト) とスタック (512 バイト) を取ります。WORK がその下に収まり、スタックがページ 3 (C000H〜) に入るかを調べ、外れれば `Not enough memory` を出して DOS に戻ります (何も書かない)。
+- **BIOS と割り込みの扱い:** DOS の上で BIOS を呼ぶと、その間 0000H〜3FFFH が BIOS の ROM に替わります。ランタイムは次のようにして、0000H〜3FFFH にあるプログラムも正しく動かします。
+  - 割り込みから呼ぶ PSG のドライバは、TPA の上端に置いた小さな入口を通して呼びます。入口は、0000H〜BFFFH をプログラムの RAM に戻してからドライバを呼びます (SUB-ROM やディスクの ROM が出ている間でも)。
+  - ランタイムが BDOS (ファイル・字の出し入れ) を呼んでいる間に来た割り込みでは、ドライバを呼ばず、BDOS から戻ったところで 1 回呼びます。長いディスクの読み書きの間は、音がその分遅れます。
+  - ASM から BDOS を呼ぶときは、`CALL 5` でなく `CALL BDOS` を使ってください (`CALL 5` の間に割り込みでドライバが呼ばれると、ディスクの ROM などが出ていて落ちることがあります)。
+  - 割り込みから呼べるドライバは 1 つ (PSG) です。
+- **`MSX_VWRITE(元, VRAM, 長さ)` は、プログラムから見えるメモリを VRAM へ送ります。** 0100H〜3FFFH にある配列・文字列も送れます。
+  - **ROM の中身 (BIOS の字の形など) を写すときは、`MSX_VWRITE_BIOS(元, VRAM, 長さ)`** を使います。0000H〜3FFFH を BIOS の ROM として読みます (4000H からはプログラムのメモリ)。例: `MSX_VWRITE_BIOS(MEMW[0xF920], 0x0800, 0x800)` (字の形を写す。`MSXGRP.LIB` の `MSX_GRPINIT` がこれを使います)。
+  - **前の版から直しの要るプログラム:** msx2・msxlsx で、`MSX_VWRITE` に 0000H〜3FFFH の番地を渡して ROM の中身 (字の形など) を写していた物は、`MSX_VWRITE_BIOS` に替えてください。**直さないと、止まらずに画面が崩れます** (ROM の中身の代わりに、プログラムの中身が送られる)。番地は走るときの値なので、コンパイラでは見つけられません。
+  - 長さ 0 は何もしません。msxrom でも同じ名前の関数が使え、意味も同じです。
+- **ランタイムに足した名前:** `MSX_VWRITE_BIOS`・`MSXLDIRVM`・`MSXTIMIHOOK`・`MSXTIMIUNHOOK`・`M2BDOS`・`M2TRAMPT`・`M2TRSETUP` などは、ランタイムの名前です。プログラムに同じ名前の関数があると、アセンブルで止まります。
 - **終わるときに戻す物:** MAIN から戻る・`STOP`・ウォームブート (0000H)・MSX-DOS2 の中断 (ディスクの誤りの中止・CTRL+STOP など) のどれで終わっても、割り込みの差し込み口 (H.TIMI)・PSG の音量・画面のモード (始まりと違うときだけ) を戻してから DOS に戻ります。`PSG_END` を呼ばずに終わっても、次のプログラムが落ちません。
   - 確かめた DOS: Nextor (openMSX、MSX-DOS2 の中断の道とウォームブート)・似非DOS (openMSX、ウォームブート)。
   - 字の出し入れ (PRINT・INKEY など) は BDOS の直の入出力を使うので、Ctrl+C では止まりません (1 行入力の間の Ctrl+C は ESC として返ります)。
 - **`SCREEN(x,y)`** は VRAM を読みます (SCREEN 0・1 のとき。ほかのモードでは 0)。
-- `#MODULE` (オーバーレイ) は、モジュールの番地を 4000H〜 の本体と重ならないように決めてください。
+- `#MODULE` (オーバーレイ) は、モジュールの番地を 0100H〜 の本体と重ならないように決めてください。
 
 ### msx2 の COM を ROM カートリッジにする (`--emit romdisk`)
 
@@ -199,7 +211,7 @@ slangbuild GAME.SL -E msx2 --emit romdisk --romdisk-add MAP.DAT --romdisk-add PI
 
 msx2 と同じ部品・同じ置き方の、互換のための名前です (env_type・os_type は前のまま 4・3)。前は LSX-Dodgers の MSX 版向けの別の環境でした。今の msxlsx は msx2 と同じなので、次の 3 点が前と変わります。
 
-- `CONST ASM MSXROMADR` は書かなくてよくなりました。書いても使われません。実行部はいつも 4000H へ写します。前に `MSXROMADR = 0` で 0100H から動かしていた大きいプログラムは、置ける大きさ (約 38KB) を越えると組めません。
+- `CONST ASM MSXROMADR` は書かなくてよくなりました。書いても使われません。プログラムはいつも 0100H から動きます。
 - `FSEEK(f, offset, 2)` (終わりから) は「終わり + offset (符号付き)」です。前の msxlsx (と lsx) は「終わり − offset」でした。
 - ファイルの関数は、MSX-DOS2・Nextor の上ではハンドルを使います (フォルダの中のファイルも開けます)。
 
@@ -341,7 +353,7 @@ SLANG Compilerはランタイムライブラリとして、`runtime/` フォル�
 * libsoroban.asm — 実数演算ライブラリSOROBAN
 
 ## MSX関連ライブラリ
-* libmsx2_base.asm — MSX の DOS 用 (msx2・msxlsx。実行部を 4000H へ写す・終わるときに戻す)
+* libmsx2_base.asm — MSX の DOS 用 (msx2・msxlsx。割り込みの入口・BDOS の入口・終わるときに戻す)
 * libmsxrom_base.asm — MSX ROMカートリッジ用
 * libmsxrom_print.asm — MSX ROM環境用文字表示
 * libmsxrom_input.asm — MSX ROM環境用入力

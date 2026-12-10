@@ -503,7 +503,7 @@ public class Msx2FileTests : IDisposable
         {
             SP = 0xF000,
             LabelBase = 0xA000,
-            OnCall = (t, c) => { if (t != "$0005" || c.C != 0x6F) return false; c.B = b; c.A = 0; return true; },
+            OnCall = (t, c) => { if (t != "bdos" || c.C != 0x6F) return false; c.B = b; c.A = 0; return true; },
         };
         cpu.PlaceLabel("fdos2", Dos2Flag);
         mem[Dos2Flag] = 0x5A;

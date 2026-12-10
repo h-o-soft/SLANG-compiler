@@ -73,6 +73,74 @@ JP INFLOOP
 JP INFLOOP
 
 
+; @name MSXTIMIWORK
+; @resident shared
+; MSXTIMIHOOK の小さな入口と印 (PSG を使うプログラムだけの WORK)
+; @works TIMISTUB:10,TIMIHOOKED:1
+
+
+; @name MSXTIMIHOOK
+; @resident shared
+; @calls MSXTIMIWORK
+; HL = ドライバ (RET で終わる)。H.TIMI から呼ぶようにする。DI の中で呼ぶ。
+; WORK に小さな入口 (PUSH AF・CALL ドライバ・POP AF + 元の H.TIMI の 5 バイト) を作り、H.TIMI をそこへ向ける
+; (A は VDP の状態で、元のフックに渡すので保つ)。ROM の形では、割り込みの間もページ 1・2 はカートリッジのままなので、
+; スロットは替えない。2 回目からは、ドライバの番地を書き換えるだけ
+LD (TIMISTUB+2),HL
+LD A,(TIMIHOOKED)
+OR A
+RET NZ
+INC A
+LD (TIMIHOOKED),A
+LD A,$F5
+LD (TIMISTUB),A
+LD A,$CD
+LD (TIMISTUB+1),A
+LD A,$F1
+LD (TIMISTUB+4),A
+LD HL,$FD9F
+LD DE,TIMISTUB+5
+LD BC,5
+LDIR
+LD A,$C3
+LD ($FD9F),A
+LD HL,TIMISTUB
+LD ($FDA0),HL
+RET
+
+
+; @name MSXTIMIUNHOOK
+; @resident shared
+; @calls MSXTIMIWORK
+; MSXTIMIHOOK で差し込んでいれば、H.TIMI を元に戻す (DI の中で呼ぶ)。差し込んでいなければ何もしない
+LD A,(TIMIHOOKED)
+OR A
+RET Z
+XOR A
+LD (TIMIHOOKED),A
+LD HL,TIMISTUB+5
+LD DE,$FD9F
+LD BC,5
+LDIR
+RET
+
+
+; @name MSXLDIRVM
+; @resident shared
+; HL = 元、DE = VRAM、BC = 長さ。BIOS の LDIRVM で VRAM へ送る (ROM の形では、プログラムから見えるメモリと
+; BIOS から見えるメモリは同じ)。長さ 0 は何もしない。IX は壊す
+LD A,B
+OR C
+RET Z
+PUSH IY
+LD IX,$005C
+LD IY,($FCC0)
+CALL $001C
+POP IY
+EI
+RET
+
+
 ; @name MSXWORK
 ; @resident shared
 ; @param_count 0

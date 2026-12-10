@@ -6,8 +6,9 @@ using Xunit;
 namespace SLANGCompiler.Tests;
 
 /// <summary>
-/// msx2 の env の始まりと終わり (runtime/libmsx2_base.asm)。実行部を 4000H へ写す・TPA の検査・終わるときに戻す物
-/// (H.TIMI・PSG の音量・画面のモード・($0001))・MSX-DOS2 の中断のルーチン。断片を MiniZ80 で動かす
+/// msx2 の env の始まりと終わり (runtime/libmsx2_base.asm)。TPA の検査・ページ 3 の場所 (P3) とスタック・
+/// 終わるときに戻す物 (H.TIMI・PSG の音量・画面のモード・($0001))・MSX-DOS2 の中断のルーチン。断片を MiniZ80 で動かす。
+/// P3 の入口と BDOS の入口は <see cref="Msx2TrampolineTests"/>
 /// </summary>
 public class Msx2BaseTests : IDisposable
 {
@@ -25,7 +26,6 @@ public class Msx2BaseTests : IDisposable
         try { Directory.Delete(_dir, true); } catch { }
     }
 
-    private const int InitEnd = 0x0180;   // COM の中の実行部の頭 (SLANG_INIT_END)
     private const int Tpa = 0xD906;       // BDOS の入口 ((0006H))
     private const int Wboot = 0xDA03;     // 始まりの ($0001)
 
@@ -35,6 +35,7 @@ public class Msx2BaseTests : IDisposable
         public int? Defab;                 // _DEFAB に渡された番地
         public string? Message;            // STROUT (09H) で出した字
         public bool MainCalled;
+        public int? SetupSp;               // M2TRSETUP を呼んだときの SP
         public byte[]? AtMain;             // MAIN を呼んだときのメモリー
         public readonly List<string> Calls = new();
     }
@@ -42,17 +43,26 @@ public class Msx2BaseTests : IDisposable
     private List<string> SlangInit() => MiniZ80.Routine(_repo, "libmsx2_base.asm", "SLANGINIT")
         .Where(l => l != "<<callinitializer>>").ToList();
 
-    private (MiniZ80 Cpu, byte[] Mem, Dos Dos) Machine(int progLen, int workLen, int dosverB = 2, int tpa = Tpa)
+    /// <summary>
+    /// __WORK__〜__WORKEND__ を workEnd の下に置き、(0006H) を tpa にする。SLANGINIT は SP を P3 ((0006H) - 256) にするので、
+    /// MiniZ80 の SP の釣り合いの検査のため、初めの SP も P3 にしておく (字を出して止まるときは、SP を変えずに JP 0 する)
+    /// </summary>
+    private (MiniZ80 Cpu, byte[] Mem, Dos Dos) Machine(int workEnd, int dosverB = 2, int tpa = Tpa)
     {
         var mem = new byte[0x10000];
         var dos = new Dos { DosverB = dosverB };
         MiniZ80? self = null;
         var cpu = new MiniZ80(mem)
         {
-            SP = 0xF800,
+            SP = (tpa - 256) & 0xFFFF,
             LabelBase = 0xE000,
             OnCall = (target, c) =>
             {
+                if (target == "m2trsetup")
+                {
+                    dos.SetupSp = c.SP;
+                    return true;
+                }
                 if (target == "main")
                 {
                     dos.MainCalled = true;
@@ -78,11 +88,8 @@ public class Msx2BaseTests : IDisposable
         };
         self = cpu;
         PlaceWork(cpu);
-        var progEnd = 0x4000 + progLen;
-        cpu.PlaceLabel("slang_init_end", InitEnd);
-        cpu.PlaceLabel("slang_prog_end", progEnd);
-        cpu.PlaceLabel("__work__", progEnd + 0x10);
-        cpu.PlaceLabel("__workend__", progEnd + 0x10 + workLen);
+        cpu.PlaceLabel("__work__", workEnd - 0x40);
+        cpu.PlaceLabel("__workend__", workEnd);
         mem[0x0001] = Wboot & 0xFF; mem[0x0002] = Wboot >> 8;
         mem[0x0006] = (byte)(tpa & 0xFF); mem[0x0007] = (byte)(tpa >> 8);
         return (cpu, mem, dos);
@@ -97,43 +104,26 @@ public class Msx2BaseTests : IDisposable
         cpu.PlaceLabel("htimibk", 0xEF10);
         cpu.PlaceLabel("scrmodbk", 0xEF20);
         cpu.PlaceLabel("_ctcvec", 0xEF30);
+        cpu.PlaceLabel("m2tramp", 0xEF40);
     }
 
+    /// <summary>
+    /// WORK の後ろにスタック 512 と P3 256 が入り (__WORKEND__ + 768 ≤ (0006H))、スタックの下の端がページ 3
+    /// ((0006H) - 768 ≥ C000H) なら動く。外れれば字を出すだけで、何も書かずに DOS に戻る。プログラムは写さない
+    /// </summary>
     [Theory]
-    [InlineData(1)]
-    [InlineData(0x100)]
-    [InlineData(0x3F00)]   // 写し元 (0180H〜407FH) と写し先 (4000H〜7EFFH) が重なる
-    [InlineData(0x8000)]
-    public void Copy_MovesTheRunPartTo4000(int len)
+    [InlineData(Tpa, Tpa - 768, true)]          // __WORKEND__ + 768 が (0006H) ちょうど
+    [InlineData(Tpa, Tpa - 767, false)]
+    [InlineData(Tpa, Tpa - 0x1000, true)]
+    [InlineData(0xC300, 0x8000, true)]          // スタックの下の端がちょうど C000H
+    [InlineData(0xC2FF, 0x8000, false)]
+    [InlineData(0xBF00, 0x8000, false)]
+    [InlineData(0xFFFF, 0xFE50, false)]         // __WORKEND__ + 768 が 1 周する
+    public void TpaCheck(int tpa, int workEnd, bool fits)
     {
-        var (cpu, mem, dos) = Machine(len, 0x40);
-        for (var i = 0; i < len; i++) mem[InitEnd + i] = Pattern(i);
-        mem[InitEnd - 1] = 0x5A;
-        var progEnd = 0x4000 + len;
-        for (var a = progEnd; a < progEnd + 0x10; a++) mem[a] = 0xA5;   // 実行部と WORK の間
-
-        Assert.Equal("msx2exit", cpu.Run(SlangInit()));
-
-        Assert.True(dos.MainCalled);
-        var m = dos.AtMain!;
-        for (var i = 0; i < len; i++) Assert.True(m[0x4000 + i] == Pattern(i), $"4000H+{i:X}");
-        Assert.Equal(0x5A, m[InitEnd - 1]);
-        for (var a = progEnd; a < progEnd + 0x10; a++) Assert.Equal(0xA5, m[a]);
-    }
-
-    [Theory]
-    [InlineData(-1, true)]
-    [InlineData(0, true)]      // __WORKEND__ + 512 が (0006H) ちょうど
-    [InlineData(1, false)]
-    [InlineData(0x100, false)]
-    public void TpaCheck_BeforeCopying(int over, bool fits)
-    {
-        // __WORKEND__ = (0006H) - 512 + over
-        var workEnd = Tpa - 512 + over;
-        var progLen = workEnd - 0x10 - 0x40 - 0x4000;
-        var (cpu, mem, dos) = Machine(progLen, 0x40);
-        for (var a = 0x4000; a < 0x10000; a++) mem[a] = Pattern(a);
-        mem[0x0006] = Tpa & 0xFF; mem[0x0007] = Tpa >> 8;
+        var (cpu, mem, dos) = Machine(workEnd, tpa: tpa);
+        for (var a = 0x0100; a < 0x10000; a++) mem[a] = Pattern(a);
+        mem[0x0006] = (byte)(tpa & 0xFF); mem[0x0007] = (byte)(tpa >> 8);
         var before = (byte[])mem.Clone();
 
         var to = cpu.Run(SlangInit());
@@ -142,24 +132,22 @@ public class Msx2BaseTests : IDisposable
         {
             Assert.Equal("msx2exit", to);
             Assert.True(dos.MainCalled);
+            Assert.Equal(tpa - 256, dos.SetupSp);                       // SP は P3。M2TRSETUP の前に替わっている
+            var p3 = cpu.LabelAddress("m2tramp");
+            Assert.Equal(tpa - 256, dos.AtMain![p3] | dos.AtMain[p3 + 1] << 8);
+            for (var a = 0x0100; a < workEnd - 0x40; a++)               // プログラムを写さない
+                Assert.True(dos.AtMain[a] == before[a], $"{a:X4} が変わった");
             return;
         }
         Assert.Equal("0", to);
         Assert.False(dos.MainCalled);
+        Assert.Null(dos.SetupSp);
         Assert.Equal("Not enough memory\r\n", dos.Message);
         Assert.Equal(new[] { "09" }, dos.Calls);                 // 字を出すだけ
-        for (var a = 0x4000; a < 0x10000; a++)                  // 写し先も DOS の領域も書かない
+        for (var a = 0x0100; a < 0x10000; a++)
             if (a is < 0xE000 or >= 0xF000)                     // (E000H〜 は MiniZ80 が字の置き場に使う)
                 Assert.True(mem[a] == before[a], $"{a:X4} が変わった");
         Assert.Equal(Wboot, mem[1] | mem[2] << 8);
-    }
-
-    [Fact]
-    public void TpaCheck_WorkEndNearFFFF_DoesNotWrap()
-    {
-        var (cpu, mem, dos) = Machine(0xBE00, 0x40, tpa: 0xFFFF);   // __WORKEND__ = FE50H (+512 で 1 周する)
-        Assert.Equal("0", cpu.Run(SlangInit()));
-        Assert.False(dos.MainCalled);
     }
 
     [Theory]
@@ -169,7 +157,7 @@ public class Msx2BaseTests : IDisposable
     [InlineData(0, false)]    // MSX-DOS1・似非DOS
     public void Start_SavesWhatExitRestores_AndRegistersAbortOnDos2(int dosverB, bool dos2)
     {
-        var (cpu, mem, dos) = Machine(0x100, 0x40, dosverB);
+        var (cpu, mem, dos) = Machine(0x2000, dosverB);
         var hook = new byte[] { 0xC3, 0x34, 0x12, 0xC9, 0xC9 };
         hook.CopyTo(mem, 0xFD9F);
         mem[0xFCAF] = 1;
@@ -262,6 +250,22 @@ public class Msx2BaseTests : IDisposable
     }
 
     /// <summary>
+    /// 1 行入力の中で CTRL+C (DOS が 0000H へ飛ぶ) で戻ったときは、BDOS から戻らずに来たので、BDOS の中の深さ (INDOS) を
+    /// 0 に戻す (戻さないと、割り込みのドライバがずっと BDOS から戻るのを待つ)
+    /// </summary>
+    [Fact]
+    public void Getl_BreakResetsInDos()
+    {
+        var body = MiniZ80.Routine(_repo, "libmsx2_base.asm", "sGETL");
+        var brk = body.IndexOf(".zgetlbrk");
+        var end = body.IndexOf(".zgetnobrk");
+        Assert.True(brk >= 0 && end > brk);
+        Assert.Equal(new[] { "ld hl,(m2tramp)", "ld de,m2t_indosofs", "add hl,de", "ld (hl),0" },
+            body.Skip(brk + 3).Take(4));
+        Assert.Equal(new[] { "ld hl,(sspbk)", "ld sp,hl" }, body.Skip(brk + 1).Take(2));
+    }
+
+    /// <summary>
     /// 断片を先にまとめてからリンクする使い方でも扱える形: SLANGINIT に #IF と ORG が無く、
     /// リンクで決まる名前は「名前 ± 定数」の形だけ (2 つの名前の差を使わない)
     /// </summary>
@@ -315,17 +319,17 @@ public class Msx2BaseTests : IDisposable
 
     private const string Hello = "MAIN()\nBEGIN\n  PRINT(\"HI\", /);\nEND;\n";
 
-    /// <summary>msx2 の ASM は SLANGINIT の後ろで 4000H の ORG に切り替わり、__CODE__ はその後ろ</summary>
+    /// <summary>msx2 の ASM は 0100H から 1 つの並び: ORG $0100 の後ろに __CODE__、写すための切り替えは無い</summary>
     [SkippableTheory]
     [InlineData("msx2")]
     [InlineData("msxlsx")]   // msx2 と同じ部品 (互換のための名前)
-    public void Msx2_SplitsAfterSlangInit(string env)
+    public void Msx2_RunsFrom0100(string env)
     {
         var asm = Build(env, "HELLO", Hello);
-        Assert.Single(Regex.Matches(asm, @"(?m)^SLANG_INIT_END:"));
-        var split = Regex.Match(asm, @"(?m)^SLANG_INIT_END:\s*\n#IF SLANG_INIT_END > \$4000\n#ERROR .*\n#ENDIF\n\s*ORG\s+\$4000,SLANG_INIT_END-\$0100\s*\n__CODE__:");
-        Assert.True(split.Success, "SLANG_INIT_END の後に ORG $4000 と __CODE__");
-        Assert.True(asm.IndexOf("CALL MAIN", StringComparison.Ordinal) < split.Index, "CALL MAIN は写す前の所 (SLANGINIT の中)");
+        Assert.Matches(new Regex(@"(?m)^\s*ORG\s+\$0100\s*\n__CODE__:"), asm);
+        Assert.Single(Regex.Matches(asm, @"(?m)^\s*ORG\s"));
+        Assert.DoesNotMatch(new Regex(@"(?m)^SLANG_INIT_END:"), asm);
+        Assert.DoesNotContain("__GLOBALINIT", asm);
     }
 
     /// <summary>前の msxlsx のソース (CONST ASM MSXROMADR を書いた物) も、そのまま組める (書いた値は使われない)</summary>
@@ -335,10 +339,10 @@ public class Msx2BaseTests : IDisposable
     public void Msxlsx_OldSourceWithMsxRomAdr_StillAssembles(string value)
     {
         var asm = Build("msxlsx", "OLD", $"CONST ASM MSXROMADR = {value};\n" + Hello);
-        Assert.Matches(new Regex(@"(?m)^SLANG_INIT_END:"), asm);
+        Assert.Matches(new Regex(@"(?m)^__CODE__:"), asm);
     }
 
-    /// <summary>msxlsx の env は msx2 と同じ部品を、同じ並びで読む。置き方 (run_org・置き場の範囲) も同じ</summary>
+    /// <summary>msxlsx の env は msx2 と同じ部品を、同じ並びで読む。置き方 (置き場の範囲) も同じ</summary>
     [Fact]
     public void Msxlsx_UsesTheSamePartsAsMsx2()
     {
@@ -347,8 +351,9 @@ public class Msx2BaseTests : IDisposable
         Assert.Equal(Keys("msx2"), Keys("msxlsx"));
     }
 
-    /// <summary>run_org の無い env の ASM に、切り替えは出ない</summary>
+    /// <summary>どの env の ASM にも、実行部を写すための切り替えは出ない</summary>
     [SkippableTheory]
+    [InlineData("msx2")]
     [InlineData("lsx")]
     [InlineData("x1")]
     [InlineData("msxrom")]
@@ -386,13 +391,14 @@ public class Msx2BaseTests : IDisposable
 
     /// <summary>
     /// PSG_INIT: レジスタ 13〜0 をポートに直に書き (7 は B8H、ほかは 0)、最後にミキサーを BFH にする。
-    /// 書くのはいつも DI の中。H.TIMI をドライバに向け、元の 5 バイトを控える
+    /// 書くのはいつも DI の中。H.TIMI へは、env の土台の MSXTIMIHOOK でドライバを差し込む (H.TIMI に直に書かない)
     /// </summary>
     [Fact]
     public void PsgInit_WritesRegistersThroughPortsWithInterruptsOff()
     {
         var mem = new byte[0x10000];
         var outs = new List<(int Port, int Value)>();
+        var hooked = new List<int>();
         MiniZ80? cpu = null;
         cpu = new MiniZ80(mem)
         {
@@ -402,6 +408,13 @@ public class Msx2BaseTests : IDisposable
             {
                 Assert.False(cpu!.Iff, "割り込みを許したまま PSG に書いた");
                 outs.Add((port & 0xFF, a));
+            },
+            OnCall = (target, c) =>
+            {
+                if (target != "!msxtimihook") return false;
+                Assert.False(c.Iff, "割り込みを許したまま差し込んだ");
+                hooked.Add(c.HL);
+                return true;
             },
         };
         new byte[] { 0xC9, 0xC9, 0xC9, 0xC9, 0xC9 }.CopyTo(mem, 0xFD9F);
@@ -420,10 +433,52 @@ public class Msx2BaseTests : IDisposable
         expect.Add((7, 0xBF));
         Assert.Equal(expect, regs);
         Assert.True(cpu.Iff);   // 戻るときは EI
-        Assert.Equal(0xC3, mem[0xFD9F]);
-        Assert.Equal(cpu.LabelAddress("sounddrv_exec"), mem[0xFDA0] | mem[0xFDA1] << 8);
-        var bk = cpu.LabelAddress("sounddrv_h_timi_backup");
-        Assert.Equal(new byte[] { 0xC9, 0xC9, 0xC9, 0xC9, 0xC9 }, mem[bk..(bk + 5)]);
+        Assert.Equal(cpu.LabelAddress("sounddrv_exec"), Assert.Single(hooked));
+        Assert.Equal(new byte[] { 0xC9, 0xC9, 0xC9, 0xC9, 0xC9 }, mem[0xFD9F..0xFDA4]);
+    }
+
+    /// <summary>
+    /// ドライバは RET で終わる (元の H.TIMI へは、MSXTIMIHOOK の入口が続ける)。PSG_END は MSXTIMIUNHOOK で外す
+    /// </summary>
+    [Fact]
+    public void Psg_DriverEndsWithRet_EndUnhooks()
+    {
+        var text = File.ReadAllText(Path.Combine(_repo, "runtime", "libmsx_psg.asm"));
+        Assert.DoesNotContain("SOUNDDRV_H_TIMI_BACKUP", text);
+        Assert.DoesNotMatch(new Regex(@"(?im)^\s*LD\s+\(H_TIMI"), text);
+        Assert.Matches(new Regex(@"(?m)^SOUNDDRV_EXIT:\s*\n\s*RET\s*$"), text);
+        Assert.Contains("CALL !MSXTIMIUNHOOK", MiniZ80RawFragment(text, "PSG_END"));
+    }
+
+    private static string MiniZ80RawFragment(string text, string name)
+    {
+        var parts = Regex.Split(text, @"^; @name (\w+)\r?\n", RegexOptions.Multiline);
+        for (var k = 1; k + 1 < parts.Length; k += 2)
+            if (parts[k] == name) return parts[k + 1];
+        throw new Xunit.Sdk.XunitException($"{name} が無い");
+    }
+
+    /// <summary>
+    /// msx2・msxlsx のランタイムの BDOS は、SLANGINIT の中の 3 つ (Not enough memory・_DOSVER・_DEFAB) と M2BDOS の中の
+    /// 1 つのほかは、全部 BDOS (= M2BDOS) を通す。BDOS の中でドライバを呼ばないため
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("msx2")]
+    [InlineData("msxlsx")]
+    public void Msx2_AllBdosCallsGoThroughM2Bdos(string env)
+    {
+        var asm = Build(env, "BDOS", "ARRAY BYTE S[80], BUF[16];\nVAR R, F;\nMAIN()\nBEGIN\n"
+            + "  PRINT(\"HI\", /);\n  R = INKEY(0);\n  R = GETL(S);\n"
+            + "  F = FOPEN(\"A.TXT\", 1);\n  R = FREAD(F, BUF, 16);\n  FCLOSE(F);\n"
+            + "  PSG_INIT();\n  PSG_END();\n  MSX_VWRITE(S, 0, 1);\nEND;\n");
+        var calls = Regex.Matches(asm, @"(?im)^\s*(CALL|JP)\s+(\$0*5|0*5H?|5)\s*(;.*)?$");
+        Assert.Equal(4, calls.Count);
+        var m2bdos = Regex.Match(asm, @"(?m)^M2BDOS:");
+        Assert.True(m2bdos.Success);
+        Assert.Equal(3, calls.Count(c => c.Index < asm.IndexOf("CALL MAIN", StringComparison.Ordinal)));
+        Assert.Single(calls, c => c.Index > m2bdos.Index && c.Index < asm.IndexOf("RET", m2bdos.Index, StringComparison.Ordinal));
+        Assert.Matches(new Regex(@"(?m)^M2BDOS:\s*\n(;.*\n)*BDOS:"), asm);   // CALL BDOS は M2BDOS の頭
+        Assert.DoesNotMatch(new Regex(@"(?im)^\s*BDOS\s+EQU"), asm);
     }
 
     /// <summary>
@@ -471,24 +526,14 @@ public class Msx2BaseTests : IDisposable
         Assert.True(bad.Count == 0, string.Join("\n", bad));
     }
 
-    /// <summary>
-    /// 大域の変数の初期化は、写した後の実行部 (__GLOBALINIT) に置く。始まりの部分 (0100H〜SLANG_INIT_END) は、
-    /// 初期値の付いた変数がいくつあっても大きくならない
-    /// </summary>
+    /// <summary>大域の変数の初期化は、ほかの env と同じく SLANGINIT の中 (CALL MAIN の前) に置く</summary>
     [SkippableFact]
-    public void Msx2_GlobalInitIsInTheRunPart()
+    public void Msx2_GlobalInitBeforeMain()
     {
-        var sb = new StringBuilder();
-        for (var i = 0; i < 3000; i++) sb.Append($"VAR G{i} = {i};\n");
-        sb.Append("MAIN()\nBEGIN\n  PRINT(G2999, /);\nEND;\n");
-        var asm = Build("msx2", "GINIT", sb.ToString());
-        var split = asm.IndexOf("SLANG_INIT_END:", StringComparison.Ordinal);
-        var ginit = Regex.Match(asm, @"(?m)^__GLOBALINIT:");
-        Assert.True(ginit.Success && ginit.Index > split, "__GLOBALINIT は SLANG_INIT_END の後ろ");
-        Assert.Matches(new Regex(@"CALL\s+__GLOBALINIT"), asm[..split]);
-        // 始まりの部分には、大域の変数への書き込みが無い
-        Assert.DoesNotMatch(new Regex(@"LD\s+\(_V_G\d+\)"), asm[..split]);
-        Assert.Contains("#ERROR", asm[..asm.IndexOf("ORG\t$4000", StringComparison.Ordinal)]);
+        var asm = Build("msx2", "GINIT", "VAR G1 = 5, G2 = 7;\nMAIN()\nBEGIN\n  PRINT(G1 + G2, /);\nEND;\n");
+        var main = asm.IndexOf("CALL MAIN", StringComparison.Ordinal);
+        Assert.Matches(new Regex(@"LD\s+\(_V_G1\)"), asm[..main]);
+        Assert.DoesNotContain("__GLOBALINIT", asm);
     }
 
     /// <summary>msxrom で、1 行入力の関数を使うプログラムが組める (前は INKEY などが無くアセンブルで止まった)</summary>
