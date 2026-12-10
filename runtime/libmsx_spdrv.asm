@@ -83,7 +83,7 @@ jiffy			EQU 0xFC9E
 
 ; @name SPDRV_INITIALIZE
 ; @resident shared
-; @calls SPDRV_WORK,MSXGRPSYS
+; @calls SPDRV_WORK,MSXGRPSYS,SPDRV_FLIP
 ; @lib MSXSPDRV
 
 vram_sprite_attribute1	EQU 0x1B00				; lower 8bit must be set 00.
@@ -123,7 +123,7 @@ vram_sprite_attribute2	EQU vram_sprite_attribute1 + 128
 				ld			(MSXSPDRV.sprite_index), a
 				ld			a, MSXSPDRV.vram_sprite_attribute1 >> 7
 				ld			(MSXSPDRV.sprite_page), a
-;				jp			spdrv_flip
+				jp			SPDRV_FLIP			; set the first display page
 ;				endscope
 
 ; @name SPDRV_FLIP
@@ -191,6 +191,7 @@ LD H,A
 LD (HL),C
 INC HL
 LD (HL),E
+RET
 
 
 ; @name SPDRV_UPDATE
@@ -271,7 +272,7 @@ LD (HL),E
 
 ; @name SPDRV2_INITIALIZE
 ; @resident shared
-; @calls SPDRV2_WORK,MSXGRPSYS
+; @calls SPDRV2_WORK,MSXGRPSYS,SPDRV2_FLIP
 ; @lib MSXSPDRV
 
 vram_sprite_attribute1	EQU 0x7200
@@ -327,7 +328,7 @@ disable_y				EQU 216
 				ld			(MSXSPDRV.sprite_index), a
 				ld			a, ((vram_sprite_attribute1 >> 7) & 255) | %00000111
 				ld			(MSXSPDRV.sprite_page), a
-;				jp			spdrv_flip
+				jp			SPDRV2_FLIP			; set the first display page
 ;				endscope
 
 ; @name SPDRV2_FLIP
@@ -398,6 +399,7 @@ LD H,A
 LD (HL),C
 INC HL
 LD (HL),E
+RET
 
 
 ; @name SPDRV2_UPDATE

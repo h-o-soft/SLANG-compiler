@@ -412,7 +412,15 @@ public class CodeGenerator
                         && tokens[0].Equals("CALL", StringComparison.OrdinalIgnoreCase)
                         && tokens[1].Equals("MAIN", StringComparison.OrdinalIgnoreCase))
                     {
-                        EmitGlobalInit();
+                        // run_org のある env では、写す前の所 (始まりの部分) を小さく保つため、
+                        // 大域の変数の初期化は実行部に置いて呼ぶ (EmitRunOrgSplit の後ろ)
+                        if (_envConfig?.RunOrg != null)
+                        {
+                            if (_module.GlobalData.Count > 0)
+                                _e.Instruction("CALL", "__GLOBALINIT");
+                        }
+                        else
+                            EmitGlobalInit();
                     }
                     if (!string.IsNullOrWhiteSpace(line))
                         _e.Raw(line);
@@ -848,9 +856,20 @@ public class CodeGenerator
             return;
         var org = _module.OrgAddress ?? _envConfig.DefaultOrg;
         _e.Label("SLANG_INIT_END");
+        // 始まりの部分が写し先 (run_org〜) に重なると、写すときにまだ動かしていない所を壊す。アセンブルで止める
+        _e.Raw($"#IF SLANG_INIT_END > ${runOrg:X4}");
+        _e.Raw($"#ERROR \"the start of the program (SLANG_INIT_END) runs past ${runOrg:X4}\"");
+        _e.Raw("#ENDIF");
         _e.Instruction("ORG", $"${runOrg:X4},SLANG_INIT_END-${org:X4}");
         if (_envConfig.AreaEnd != null)
             _e.Label("__CODE__");
+        // 大域の変数の初期化 (SLANGINIT が写した後、MAIN の前に呼ぶ)
+        if (_module.GlobalData.Count > 0)
+        {
+            _e.Label("__GLOBALINIT");
+            EmitGlobalInit();
+            _e.Instruction("RET");
+        }
     }
 
     /// <summary><<CALLINITIALIZER>>の置換コードを生成</summary>

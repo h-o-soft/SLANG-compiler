@@ -321,7 +321,7 @@ public class Msx2BaseTests : IDisposable
     {
         var asm = Build("msx2", "HELLO", Hello);
         Assert.Single(Regex.Matches(asm, @"(?m)^SLANG_INIT_END:"));
-        var split = Regex.Match(asm, @"(?m)^SLANG_INIT_END:\s*\n\s*ORG\s+\$4000,SLANG_INIT_END-\$0100\s*\n__CODE__:");
+        var split = Regex.Match(asm, @"(?m)^SLANG_INIT_END:\s*\n#IF SLANG_INIT_END > \$4000\n#ERROR .*\n#ENDIF\n\s*ORG\s+\$4000,SLANG_INIT_END-\$0100\s*\n__CODE__:");
         Assert.True(split.Success, "SLANG_INIT_END の後に ORG $4000 と __CODE__");
         Assert.True(asm.IndexOf("CALL MAIN", StringComparison.Ordinal) < split.Index, "CALL MAIN は写す前の所 (SLANGINIT の中)");
     }
@@ -401,6 +401,71 @@ public class Msx2BaseTests : IDisposable
         Assert.Equal(cpu.LabelAddress("sounddrv_exec"), mem[0xFDA0] | mem[0xFDA1] << 8);
         var bk = cpu.LabelAddress("sounddrv_h_timi_backup");
         Assert.Equal(new byte[] { 0xC9, 0xC9, 0xC9, 0xC9, 0xC9 }, mem[bk..(bk + 5)]);
+    }
+
+    /// <summary>
+    /// MSX の部品の断片が、最後に RET・JP・JR (条件なし) で終わらずに次の断片へ続くなら、その次の断片を @calls に持つ
+    /// (持たないと、その断片だけを使うプログラムで次に何が置かれるか決まらない)。EQU とデータだけの断片は除く
+    /// </summary>
+    [Theory]
+    [InlineData("libmsx_grp.asm")]
+    [InlineData("libmsx_spdrv.asm")]
+    [InlineData("libmsx_psg.asm")]
+    [InlineData("libmsx_iot.asm")]
+    [InlineData("libmsx2_base.asm")]
+    [InlineData("libmsx2_file.asm")]
+    [InlineData("libmsxrom_base.asm")]
+    [InlineData("libmsxrom_print.asm")]
+    [InlineData("libmsxrom_input.asm")]
+    public void FallThrough_IsDeclaredInCalls(string file)
+    {
+        var text = File.ReadAllText(Path.Combine(_repo, "runtime", file));
+        var parts = Regex.Split(text, @"^; @name (\w+)\r?\n", RegexOptions.Multiline);
+        var bad = new List<string>();
+        for (var k = 1; k + 1 < parts.Length; k += 2)
+        {
+            var name = parts[k];
+            var body = parts[k + 1];
+            var calls = Regex.Matches(body, @"^; @calls (.*)$", RegexOptions.Multiline)
+                .SelectMany(m => m.Groups[1].Value.Split(',')).Select(c => c.Trim()).ToHashSet();
+            var code = new List<string>();
+            foreach (var raw in body.Split('\n'))
+            {
+                var l = raw.Split(';')[0].Trim();
+                l = Regex.Replace(l, @"^[\w.]+:\s*", "");
+                if (l == "" || (l.StartsWith('.') && !l.Contains(' '))) continue;
+                code.Add(l.ToLowerInvariant());
+            }
+            if (code.Count == 0) continue;
+            var last = code[^1];
+            var ends = Regex.IsMatch(last, @"^(ret|reti|retn|halt)$") || Regex.IsMatch(last, @"^(jp|jr)\s+[^,]+$")
+                || Regex.IsMatch(last, @"^jp\s*\((hl|ix|iy)\)$") || Regex.IsMatch(last, @"^([\w.]+\s+)?(db|dw|ds)\b")
+                || Regex.IsMatch(last, @"(^|\s)equ\s");
+            if (ends || k + 2 >= parts.Length) continue;
+            var next = parts[k + 2];
+            if (!calls.Contains(next)) bad.Add($"{name} -> {next} (last: {last})");
+        }
+        Assert.True(bad.Count == 0, string.Join("\n", bad));
+    }
+
+    /// <summary>
+    /// 大域の変数の初期化は、写した後の実行部 (__GLOBALINIT) に置く。始まりの部分 (0100H〜SLANG_INIT_END) は、
+    /// 初期値の付いた変数がいくつあっても大きくならない
+    /// </summary>
+    [SkippableFact]
+    public void Msx2_GlobalInitIsInTheRunPart()
+    {
+        var sb = new StringBuilder();
+        for (var i = 0; i < 3000; i++) sb.Append($"VAR G{i} = {i};\n");
+        sb.Append("MAIN()\nBEGIN\n  PRINT(G2999, /);\nEND;\n");
+        var asm = Build("msx2", "GINIT", sb.ToString());
+        var split = asm.IndexOf("SLANG_INIT_END:", StringComparison.Ordinal);
+        var ginit = Regex.Match(asm, @"(?m)^__GLOBALINIT:");
+        Assert.True(ginit.Success && ginit.Index > split, "__GLOBALINIT は SLANG_INIT_END の後ろ");
+        Assert.Matches(new Regex(@"CALL\s+__GLOBALINIT"), asm[..split]);
+        // 始まりの部分には、大域の変数への書き込みが無い
+        Assert.DoesNotMatch(new Regex(@"LD\s+\(_V_G\d+\)"), asm[..split]);
+        Assert.Contains("#ERROR", asm[..asm.IndexOf("ORG\t$4000", StringComparison.Ordinal)]);
     }
 
     /// <summary>PSG を BIOS でなくポートに直に書く (DOS の上ではページ 0 が BIOS でない)</summary>
