@@ -869,7 +869,9 @@ EXIT TOと違い、ジャンプ先に制限なし。
 | `GETREG()` | 全レジスタ値を登録済み変数に代入 |
 | `CALL(addr)` | レジスタ設定してコール |
 
-### LSX-Dodgers 系の env のファイルの関数 (lsx・msxlsx・x1)
+### LSX-Dodgers 系の env のファイルの関数 (lsx・x1・msx2・msxlsx)
+
+msx2・msxlsx では、`FOPEN` などは MSX-DOS2・Nextor の上でハンドル、ほかの DOS の上で FCB を使い、`FSEEK` の起点 2 (終わりから) は「終わり + offset (符号付き)」です (README の msx2 の節)。下の `FDELETE`・`FRENAME`・`FFIRST`・`FNEXT` は、どの env でも同じ FCB の形です。
 
 `FOPEN`・`FCLOSE`・`FREAD`・`FWRITE`・`FGETC`・`FPUTC`・`FSEEK` のほかに、名前を消す・変える関数と、フォルダの一覧を取る関数がある。名前は `"B:NAME.EXT"` の形 (ドライブは省ける)。
 

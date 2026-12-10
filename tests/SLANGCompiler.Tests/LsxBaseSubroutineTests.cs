@@ -5,7 +5,7 @@ using Xunit;
 namespace SLANGCompiler.Tests;
 
 /// <summary>
-/// liblsx_base・libmsxlsx_base の S-OS 風の下請け sMSG・sMSX・sNL・sPAUSE。
+/// liblsx_base・libmsx2_base の S-OS 風の下請け sMSG・sMSX・sNL・sPAUSE。
 /// これらを ASM から呼ぶプログラムが、その env (lsx・msxlsx・x1・msx2・cpm) で組み立てられることを確かめる
 /// </summary>
 public class LsxBaseSubroutineTests : IDisposable
@@ -78,8 +78,7 @@ END;
         var sl = Path.Combine(_dir, $"{name}_{env}.SL");
         var asmPath = Path.ChangeExtension(sl, ".ASM");
         var bin = Path.ChangeExtension(sl, ".bin");
-        // msxlsx は ROM に置く番地をプログラムが決める (0 なら置かない)
-        File.WriteAllText(sl, (env == "msxlsx" ? "CONST ASM MSXROMADR = 0;\n" : "") + source);
+        File.WriteAllText(sl, source);
         var (code, output) = Run(TestTools.SlangcPath, "-E", env, sl, "-o", asmPath);
         Assert.True(code == 0, output);
         (code, output) = Run(asmTool, "-i", asmPath, "-bin", bin, "-f");
