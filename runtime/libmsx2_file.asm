@@ -54,7 +54,8 @@ INC DE
 JR .fopen_sp1
 .fopen_sp2
 
-LD B,64
+; LSXPATH は 64 バイト。名前は 63 文字までにして、終わりの 0 を中に収める
+LD B,63
 LD HL,LSXPATH
 .fopen_path1
 LD A,(DE)
@@ -91,6 +92,11 @@ CALL BDOS
 POP IY
 LD C,A
 LD HL,(LSXFCB)
+OR A
+JR Z,.fopen4
+; 開けなかったときの B はハンドルではないので、表は 0 (開いていない) にする
+LD B,0
+.fopen4
 LD (HL),B
 LD A,C
 LD L,A
@@ -112,15 +118,20 @@ LD HL,255
 RET
 
 .fseek1
+; _SEEK は A に起点 (0 頭・1 今・2 終わり)、DE:HL に位置を取る。
+; 頭からのときは offset を符号なし (0〜65535)、今・終わりからのときは符号付きにする
+LD A,C
 ; LSXFCB=fnum+LSXFCBS
 CALL LSXCALCFCB
 LD B,(HL)
 EX DE,HL
-LD A,H
-ADD A,A
-SBC A,A
-LD E,A
-LD D,A
+LD DE,0
+OR A
+JR Z,.fseek2
+BIT 7,H
+JR Z,.fseek2
+DEC DE
+.fseek2
 LD C,$4A  ; _SEEK
 PUSH IY
 CALL BDOS
@@ -183,7 +194,7 @@ DS  1
 ; HL=fnum DE=chr
 
 CALL LSXFCHECKNUM
-JP C,.fgetc1
+JP C,.fputc1
 ; return $FF
 LD HL,255
 RET
@@ -193,7 +204,9 @@ RET
 CALL LSXCALCFCB
 LD B,(HL)
 
-LD  DE,.fgetbuf
+LD  A,E
+LD  (.fputbuf),A
+LD  DE,.fputbuf
 LD  HL,1
 LD  C,$49 ; _WRITE
 PUSH IY
@@ -224,13 +237,25 @@ DS  1
 ; @resident shared
 ; @calls LSXCALLS,FWORK,LSXFILE
 ; HL=fnum
+CALL LSXFCHECKNUM
+JP C,.fclose1
+; return $FF
+LD HL,255
+RET
+
+.fclose1
 CALL LSXCALCFCB
-LD B,(HL)
+; 表が 0 なら開いていない (ハンドル 0 は標準入力なので、閉じずに戻る)
+LD A,(HL)
+OR A
+JR Z,.fclose2
+LD B,A
 LD (HL),0
 LD C,$45  ; _CLOSE
 PUSH IY
 CALL BDOS
 POP IY
+.fclose2
 LD L,A
 LD H,0
 RET
@@ -295,9 +320,8 @@ RET
 
 ; @name FWORK
 ; @resident shared
-LSXFCBS: DS 8
-LSXFCB: DW 0
-LSXFMODE: DW 0
-LSXPATH: DS 64
+; @works LSXFCBS:8,LSXFCB:2,LSXFMODE:2,LSXPATH:64
+; 開いているハンドルの表 (0 = 開いていない)。WORK に置くので、始まりで 0 になる
+;
 
 

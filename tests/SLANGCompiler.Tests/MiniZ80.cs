@@ -217,13 +217,15 @@ internal sealed class MiniZ80
         }
     }
 
-    /// <summary>8 ビットの値: レジスター・(HL)・数</summary>
+    /// <summary>8 ビットの値: レジスター・(HL)・数・数だけの式 (`$20+1` など)</summary>
     private int Operand8(string s, string line)
     {
         if (IsReg8(s)) return Get8(s);
         if (Num(s) is int n) return n & 0xFF;
+        if (ConstExpr.IsMatch(s) && Eval(s) is int e) return e & 0xFF;
         throw new Xunit.Sdk.XunitException($"知らない命令: {line}");
     }
+    private static readonly Regex ConstExpr = new(@"^[$%]?[0-9a-f]+h?([+\-*][$%]?[0-9a-f]+h?)+$", RegexOptions.Compiled);
 
     private int Get16(string r) => r switch
     {
