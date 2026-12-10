@@ -360,6 +360,24 @@ public class BuildIntegrationTests : IDisposable
     }
 
     [Fact]
+    public void RomDisk_WithModules_PutsOverlaysAsMnBin()
+    {
+        // msx2 の env には overlay_name が無い。オーバーレイは M0.BIN・M1.BIN の名前で ROM ディスクに入る
+        _extraEnv["SLANG_ROMDISK_DIR"] = RomDiskBuilderTests.FakeToolsDir(Path.Combine(_tempDir, "romdisk"));
+        var slPath = Path.Combine(_tempDir, "mod.SL");
+        File.WriteAllText(slPath, "VAR R; MAIN() BEGIN PRINT(\"HI\", /); END;\n"
+            + "#MODULE $C000\nFA(X) BEGIN RETURN X + 1; END;\n#END\n"
+            + "#MODULE $C000\nFB(X) BEGIN RETURN X + 2; END;\n#END\n");
+        var (code, stdout, stderr) = RunSlangbuild(slPath, "-E", "msx2", "--emit", "romdisk", "--keep-asm");
+        Assert.True(code == 0, $"build failed. stdout: {stdout} stderr: {stderr}");
+        var files = SLANGCompiler.Build.RomDiskBuilder.ReadFiles(File.ReadAllBytes(Path.Combine(_tempDir, "mod.ROM"))[8192..]);
+        Assert.Contains("M0.BIN", files.Keys);
+        Assert.Contains("M1.BIN", files.Keys);
+        var m0 = Directory.GetFiles(_tempDir, "mod._m0.bin").Single();
+        Assert.Equal(File.ReadAllBytes(m0), files["M0.BIN"]);
+    }
+
+    [Fact]
     public void RomDisk_32kThatDoesNotFit_Stops()
     {
         _extraEnv["SLANG_ROMDISK_DIR"] = RomDiskBuilderTests.FakeToolsDir(Path.Combine(_tempDir, "romdisk"));

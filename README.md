@@ -174,6 +174,7 @@ slangbuild GAME.SL -E msx2 --emit romdisk --romdisk-add MAP.DAT --romdisk-add PI
 - ROM ディスクの仕組みは、[Tablacus DISK ROM Lite](https://github.com/tablacus/TablacusDiskRomLite) です。ディスクからは [似非DOS for MSX](https://github.com/tablacus/dosformsx) (MSX-DOS1 互換) が起動します。
 - 起動すると、`AUTOEXEC.BAT` が COM を走らせます。
 - `--romdisk-add` で足したファイルは、プログラムから `FOPEN`・`FREAD` で読めます。
+- `#MODULE` のオーバーレイは、`M0.BIN`・`M1.BIN`… の名前でディスクに入ります (lsx の env と同じ名前の決まり)。プログラムはこの名前で読み込みます。
 
 **`--rom-type` の形:**
 

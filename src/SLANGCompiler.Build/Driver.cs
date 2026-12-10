@@ -544,6 +544,7 @@ public class Driver
             // === Step 4 (msx2・msxlsx): --emit romdisk → DISK ROM Lite + 似非DOS の ROM ===
             if (_opts.EmitMode == "romdisk")
             {
+                _envOverlayNamed = !string.IsNullOrEmpty(envConfig.OverlayName);
                 int romRc = WriteRomDisk(mainBin, renamedOverlayBins, outputBase);
                 if (romRc != 0) return romRc;
             }
@@ -950,6 +951,9 @@ public class Driver
     /// --romdisk-add のファイルをディスクに入れ、AUTOEXEC.BAT から主の COM を走らせる。
     /// &lt;出力名&gt;.ROM と、中に入れた DISK ROM Lite・似非DOS のライセンスの文 (&lt;出力名&gt;.ROM.LICENSES.txt) を書く
     /// </summary>
+    /// <summary>env に overlay_name があり、オーバーレイの bin がもうその名前になっているか (WriteRomDisk の名前の決め方)</summary>
+    private bool _envOverlayNamed;
+
     private int WriteRomDisk(string mainBin, List<string> overlayBins, string outputBase)
     {
         try
@@ -959,8 +963,14 @@ public class Driver
             var tools = RomDiskBuilder.LoadTools(toolsDir);
             var mainName = RomDiskBuilder.ToDosName(Path.GetFileName(outputBase) + ".COM");
             var files = new List<(string, byte[])> { (mainName, File.ReadAllBytes(mainBin)) };
-            foreach (var ov in overlayBins)
-                files.Add((RomDiskBuilder.ToDosName(Path.GetFileName(ov)), File.ReadAllBytes(ov)));
+            // オーバーレイ (#MODULE) は、env の overlay_name で名前を付けてあればその名前、無ければ M{番号}.BIN
+            // (lsx の env と同じ決まり)。プログラムはこの名前で FOPEN して読み込む
+            for (int i = 0; i < overlayBins.Count; i++)
+            {
+                var ovName = Path.GetFileName(overlayBins[i]);
+                var dosName = _envOverlayNamed ? ovName : $"M{i}.BIN";
+                files.Add((RomDiskBuilder.ToDosName(dosName), File.ReadAllBytes(overlayBins[i])));
+            }
             foreach (var add in _opts.RomDiskAddSpecs)
             {
                 if (!File.Exists(add)) throw new RomDiskException($"--romdisk-add: file not found: {add}");
