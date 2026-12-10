@@ -160,6 +160,40 @@ MSX の DOS (MSX-DOS2・Nextor・MSX-DOS1・似非DOS など) の上で動く CO
 - **`SCREEN(x,y)`** は VRAM を読みます (SCREEN 0・1 のとき。ほかのモードでは 0)。
 - `#MODULE` (オーバーレイ) は、モジュールの番地を 4000H〜 の本体と重ならないように決めてください。
 
+### msx2 の COM を ROM カートリッジにする (`--emit romdisk`)
+
+```
+slangbuild GAME.SL -E msx2 --emit romdisk                     # GAME.ROM (8K バンクのメガ ROM)
+slangbuild GAME.SL -E msx2 --emit romdisk --rom-type 32k      # 普通の 32KB の ROM
+slangbuild GAME.SL -E msx2 --emit romdisk --romdisk-add MAP.DAT --romdisk-add PIC.DAT
+```
+
+**仕組み:**
+
+- 組んだ COM を、ROM の中のディスク (ROM ディスク) に入れて、ROM カートリッジの像 (`.ROM`) にします。
+- ROM ディスクの仕組みは、[Tablacus DISK ROM Lite](https://github.com/tablacus/TablacusDiskRomLite) です。ディスクからは [似非DOS for MSX](https://github.com/tablacus/dosformsx) (MSX-DOS1 互換) が起動します。
+- 起動すると、`AUTOEXEC.BAT` が COM を走らせます。
+- `--romdisk-add` で足したファイルは、プログラムから `FOPEN`・`FREAD` で読めます。
+
+**`--rom-type` の形:**
+
+| 指定 | ROM | 大きさ | カートリッジの形 |
+|---|---|---|---|
+| `8k` (既定) | DISK ROM Lite の 64KB 対応版 + 720KB のディスク | 728KB | 8K バンクのメガ ROM (ASCII-8K・Konami・Konami SCC)。ESERAMair では DIP スイッチすべて OFF |
+| `16k` | 同じ (32KB・16K バンク用) + 720KB のディスク | 728KB | 16K バンクのメガ ROM (ASCII-16K) |
+| `32k` | 同じ (32KB 用) + 24KB のディスク | 32KB | 普通の 32KB の ROM (16K バンクでも動く)。似非DOS などを除いて、ファイルに使えるのは約 16KB |
+
+**準備:** DISK ROM Lite と似非DOS は、`make setup-tools` で `tools/romdisk/` に取ってきます (リポジトリには入っていません)。
+
+**気を付けること:**
+
+- **RAM が 64KB 要ります** (似非DOS の決まり)。
+- **ROM ディスクには書き込めません。** `FOPEN` で作る・書くことはできません。
+- **出した ROM には、DISK ROM Lite と似非DOS (どちらも MIT) が入ります。** 配るときは、`.ROM` の横にできる `<名前>.ROM.LICENSES.txt` (2 つの MIT の文) を添えてください。
+- 確かめた環境:
+  - openMSX (C-BIOS の MSX1・MSX2+)
+  - 実機の OneChipBook と ESERAMair (8K)
+
 ### msxlsx
 
 msx2 と同じ部品・同じ置き方の、互換のための名前です (env_type・os_type は前のまま 4・3)。前は LSX-Dodgers の MSX 版向けの別の環境でした。今の msxlsx は msx2 と同じなので、次の 3 点が前と変わります。

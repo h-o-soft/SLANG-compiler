@@ -141,6 +141,22 @@ public class ToolResolver
         return ordered;
     }
 
+    /// <summary>
+    /// ROM ディスクの道具 (DISK ROM Lite・似非DOS) の置き場 (romdisk/)。$SLANG_ROMDISK_DIR → {baseDir}/tools/romdisk →
+    /// {baseDir}/../tools/romdisk → install dir (tools/romdisk) → repo root の tools/romdisk。どれも無ければ、最初の候補を返す
+    /// (中身が無ければ RomDiskBuilder.LoadTools が「make setup-tools」の文で止める)
+    /// </summary>
+    public string ResolveRomDiskDir()
+    {
+        var env = Environment.GetEnvironmentVariable("SLANG_ROMDISK_DIR");
+        if (!string.IsNullOrEmpty(env)) return env;
+        var candidates = new List<string> { Path.Combine(_baseDir, "tools", "romdisk"), Path.Combine(_baseDir, "..", "tools", "romdisk") };
+        candidates.AddRange(GetInstallToolDirs().Select(d => Path.Combine(d, "romdisk")));
+        foreach (var c in candidates)
+            if (File.Exists(Path.Combine(c, "dosformsx.dsk"))) return Path.GetFullPath(c);
+        return LocateRepoDir(Path.Combine("tools", "romdisk")) ?? Path.GetFullPath(candidates[0]);
+    }
+
     /// <summary>repo root を辿って指定相対ディレクトリを探す (LocateRepoFile の dir 版)</summary>
     private string? LocateRepoDir(string relPath)
     {

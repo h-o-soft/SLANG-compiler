@@ -74,6 +74,12 @@ internal class Program
                 case "--disk-template" when i + 1 < args.Length:
                     opts.DiskTemplatePath = args[++i];
                     break;
+                case "--rom-type" when i + 1 < args.Length:
+                    opts.RomType = args[++i];
+                    break;
+                case "--romdisk-add" when i + 1 < args.Length:
+                    opts.RomDiskAddSpecs.Add(args[++i]);
+                    break;
                 // --- Phase B: --emit tape 関連 ---
                 case "--wav":
                     opts.EmitWav = true;
@@ -141,10 +147,21 @@ internal class Program
         }
 
         // option validation
-        if (opts.EmitMode != "bin" && opts.EmitMode != "disk" && opts.EmitMode != "tape" && opts.EmitMode != "nex")
+        if (opts.EmitMode != "bin" && opts.EmitMode != "disk" && opts.EmitMode != "tape" && opts.EmitMode != "nex"
+            && opts.EmitMode != "romdisk")
         {
             Console.Error.WriteLine(
-                $"slangbuild: --emit must be 'bin' / 'disk' / 'tape' / 'nex' (got: {opts.EmitMode})");
+                $"slangbuild: --emit must be 'bin' / 'disk' / 'tape' / 'nex' / 'romdisk' (got: {opts.EmitMode})");
+            return 1;
+        }
+        if (opts.EmitMode != "romdisk" && (opts.RomType != null || opts.RomDiskAddSpecs.Count > 0))
+        {
+            Console.Error.WriteLine("slangbuild: --rom-type / --romdisk-add require --emit romdisk");
+            return 1;
+        }
+        if (opts.RomType != null && opts.RomType.ToLowerInvariant() is not ("8k" or "16k" or "32k"))
+        {
+            Console.Error.WriteLine($"slangbuild: --rom-type must be 8k, 16k or 32k (got: {opts.RomType})");
             return 1;
         }
         if (opts.EmitMode != "disk" && !string.IsNullOrEmpty(opts.DiskImagePath))
@@ -246,6 +263,9 @@ internal class Program
         Console.Error.WriteLine("  --oscar-path <p> oscar64 executable path (override resolution; backend=oscar_c env)");
         Console.Error.WriteLine("  --c-source <p>  Extra C source file passed to oscar64 (repeatable; backend=oscar_c only)");
         Console.Error.WriteLine("  --emit <mode>   Output mode: 'bin' (default) / 'disk' (build d88) / 'tape' (build .tap) / 'nex' (ZX Spectrum Next .nex)");
+        Console.Error.WriteLine("                  / 'romdisk' (MSX ROM image: DISK ROM Lite + pseudo DOS + the COM; msx2, msxlsx)");
+        Console.Error.WriteLine("  --rom-type <t>  ROM type for --emit romdisk: 8k (default, 8K bank MegaROM) / 16k (16K bank) / 32k (plain 32KB)");
+        Console.Error.WriteLine("  --romdisk-add <file> Add a file to the ROM disk (--emit romdisk only, repeatable)");
         Console.Error.WriteLine("  --disk-image <p> Output disk image path (default: <output_prefix>.d88)");
         Console.Error.WriteLine("  --disk-template <p> Override env's disk.template path (--emit disk)");
         Console.Error.WriteLine("  --wav           Also emit .wav (--emit tape only、 48kHz/8bit/mono default)");

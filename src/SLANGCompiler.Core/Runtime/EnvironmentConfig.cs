@@ -59,6 +59,8 @@ public class EnvironmentConfig
     public bool ModulePages { get; set; }
     /// <summary>slangbuild --emit nex で ZX Spectrum Next の NEX を書ける env (nex: true)。いまは zxn だけ</summary>
     public bool Nex { get; set; }
+    /// <summary>slangbuild --emit romdisk で MSX の ROM ディスク (DISK ROM Lite + 似非DOS) を出せる env (romdisk: true)。いまは msx2・msxlsx</summary>
+    public bool RomDisk { get; set; }
     public List<string> Libraries { get; set; } = new();
     public string? OptimizeRules { get; set; }
     public bool CodeReadonly { get; set; }
