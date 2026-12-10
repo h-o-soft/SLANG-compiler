@@ -358,11 +358,16 @@ LD A,(HL)
 OR A
 JR Z,.fclose2
 LD B,A
-LD (HL),0
+PUSH HL
 LD C,$45  ; _CLOSE
 PUSH IY
 CALL BDOS
 POP IY
+POP HL
+; 閉じられたときだけ表を 0 に (閉じられなければ、もう一度 FCLOSE できる)
+OR A
+JR NZ,.fclose2
+LD (HL),0
 .fclose2
 LD L,A
 LD H,0
@@ -952,6 +957,9 @@ PUSH IY
 CALL BDOS
 POP IY
 POP HL
+; 閉じられたときだけ「開いていない」の印にする (閉じられなければ、もう一度 FCLOSE できる)
+OR A
+JR NZ,.fclose2
 INC HL
 LD (HL),0                   ; 閉じた印
 .fclose2

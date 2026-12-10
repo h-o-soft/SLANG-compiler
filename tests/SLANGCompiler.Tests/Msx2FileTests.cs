@@ -42,6 +42,8 @@ public class Msx2FileTests : IDisposable
         /// <summary>_SEEK に渡された (起点, DE:HL)</summary>
         public readonly List<(int Method, long Offset)> Seeks = new();
         public string? LastPath;
+        /// <summary>この回数だけ _CLOSE を失敗させる (ディスクの誤りのまね)</summary>
+        public int FailClose;
 
         public bool Call(string target, MiniZ80 c)
         {
@@ -62,6 +64,7 @@ public class Msx2FileTests : IDisposable
                 }
                 case 0x45:
                     Calls.Add($"close {c.B}");
+                    if (FailClose > 0) { FailClose--; c.A = 0xFD; return true; }   // .WRERR
                     c.A = _open.Remove(c.B) ? 0 : 0xC2;   // .IHAND
                     return true;
                 case 0x48:
@@ -123,6 +126,8 @@ public class Msx2FileTests : IDisposable
         public readonly Dictionary<string, List<byte>> Files = new();
         public readonly List<string> Calls = new();
         private int _dta = 0x80;
+        /// <summary>この回数だけ _FCLOSE を失敗させる</summary>
+        public int FailClose;
 
         private static string Name(MiniZ80 c, int fcb)
         {
@@ -155,6 +160,7 @@ public class Msx2FileTests : IDisposable
                 }
                 case 0x10:
                     Calls.Add($"close {Name(c, fcb)}");
+                    if (FailClose > 0) { FailClose--; c.A = 0xFF; return true; }
                     c.A = Files.ContainsKey(Name(c, fcb)) ? 0 : 0xFF;
                     return true;
                 case 0x1A:
@@ -462,6 +468,26 @@ public class Msx2FileTests : IDisposable
         Assert.Equal(0, Call(cpu, body, "fclose", 4));
         Assert.Equal(new[] { "open NONE.TXT", "open A.TXT", "close A.TXT" }, dos.Calls);
         Assert.Equal(255, Call(cpu, body, "fclose", 8));
+    }
+
+    /// <summary>閉じられなかったときは「開いている」のまま。もう一度 FCLOSE すると DOS を呼び、閉じられたら開いていない番号になる</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Fclose_ThatFails_CanBeTriedAgain(bool dos2)
+    {
+        var d2 = new FakeDos2 { FailClose = 1 };
+        var d1 = new FakeDos1 { FailClose = 1 };
+        d2.Files["A.TXT"] = new List<byte> { 1 };
+        d1.Files["A.TXT"] = new List<byte> { 1 };
+        var (cpu, mem, body) = dos2 ? Machine(d2.Call, true) : Machine(d1.Call, false);
+        PutName(mem, "A.TXT");
+        Assert.Equal(0, Call(cpu, body, "fopen", 2, Name, 0));
+        Assert.NotEqual(0, Call(cpu, body, "fclose", 2));   // 失敗
+        Assert.Equal(0, Call(cpu, body, "fclose", 2));      // もう一度: DOS を呼んで閉じる
+        Assert.Equal(0, Call(cpu, body, "fclose", 2));      // 閉じた後: DOS を呼ばない
+        var closes = (dos2 ? d2.Calls : d1.Calls).Count(c => c.StartsWith("close"));
+        Assert.Equal(2, closes);
     }
 
     /// <summary>始まりに _DOSVER を見て、B が 2 以上 (MSX-DOS2・Nextor) なら FDOS2 = 1</summary>
