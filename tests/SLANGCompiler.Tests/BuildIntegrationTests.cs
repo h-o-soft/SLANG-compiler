@@ -329,6 +329,20 @@ public class BuildIntegrationTests : IDisposable
     }
 
     [Theory]
+    [InlineData("msx2")]
+    [InlineData("msxlsx")]
+    [InlineData("msxrom")]
+    public void Msx_AreaCheck_WithNamespacedLibraries(string env)
+    {
+        // グラフィック・PSG・スプライトの部品は名前空間 (@lib) を持つ。そのとき .sym の名前は NAME_SPACE_DEFAULT. 付きになるが、
+        // 置き場の検査は __STACKTOP などを引ける (前は「symbol __STACKTOP not found」で落ちた)
+        var slPath = Path.Combine(_tempDir, "ns.SL");
+        File.WriteAllText(slPath, "MAIN() BEGIN PSG_INIT(); MSX_SCREEN(2); SPDRV_INITIALIZE(); END;\n");
+        var (code, stdout, stderr) = RunSlangbuild(slPath, "-E", env);
+        Assert.True(code == 0, $"build failed. stdout: {stdout} stderr: {stderr}");
+    }
+
+    [Theory]
     [InlineData("", 0xD200)]
     [InlineData("WORK $D050;", 0xD260)]     // 表の下 8 ビットが 0 でない置き方
     public void Zxn_NoRom_Im2TableAligned(string head, int table)

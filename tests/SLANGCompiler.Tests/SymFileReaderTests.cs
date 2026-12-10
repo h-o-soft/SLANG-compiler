@@ -76,4 +76,22 @@ DIVHLDE8.div81 equ $0103
         Assert.Equal(0x0100, dict["DIVHLDE8"]);
         Assert.Equal(0x0103, dict["DIVHLDE8.div81"]);
     }
+
+    [Fact]
+    public void DefaultNamespaceNames_AreAlsoFoundByTheirShortName()
+    {
+        // プログラムが名前空間 (@lib) を持つと、既定の名前空間のラベルは NAME_SPACE_DEFAULT. 付きで書かれる
+        var text = @"NAME_SPACE_DEFAULT.__STACKTOP equ $D000
+NAME_SPACE_DEFAULT.__CODE__ equ $0100
+NAME_SPACE_DEFAULT.MAIN equ $0120
+MSXLIB.msxbios equ $0300
+__CODE__ equ $0200
+";
+        var dict = SymFileReader.Parse(text);
+        Assert.Equal(0xD000, dict["__STACKTOP"]);
+        Assert.Equal(0xD000, dict["NAME_SPACE_DEFAULT.__STACKTOP"]);
+        Assert.Equal(0x0120, dict["MAIN"]);
+        Assert.Equal(0x0200, dict["__CODE__"]);   // 名前空間の無い名前が書かれていれば、そちらが勝つ
+        Assert.False(dict.ContainsKey("msxbios"));  // ほかの名前空間の名前は短くしない
+    }
 }

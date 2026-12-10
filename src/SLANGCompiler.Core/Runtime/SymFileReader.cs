@@ -33,6 +33,9 @@ public static class SymFileReader
     /// <summary>
     /// .sym のテキストをパース。両形式 (minimal-equ / normal) を自動判別。
     /// 同じラベルが重複していたら後勝ち。コメント行 (`;` 始まり) と空行は無視。
+    /// プログラムが名前空間 (ランタイムの `@lib`) を持つと、AILZ80ASM は既定の名前空間のラベルを
+    /// `NAME_SPACE_DEFAULT.名前` の形で書くので、その名前は `名前` でも引けるようにする
+    /// (同じ `名前` が書かれていれば、そちらが勝つ)。
     /// </summary>
     public static Dictionary<string, int> Parse(string text)
     {
@@ -63,6 +66,13 @@ public static class SymFileReader
                     result[m.Groups[2].Value] = addr;
                 }
             }
+        }
+        const string DefaultNs = "NAME_SPACE_DEFAULT.";
+        foreach (var (name, addr) in result.Where(kv => kv.Key.StartsWith(DefaultNs, StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            var shortName = name[DefaultNs.Length..];
+            if (shortName.Length > 0 && !result.ContainsKey(shortName))
+                result[shortName] = addr;
         }
         return result;
     }
