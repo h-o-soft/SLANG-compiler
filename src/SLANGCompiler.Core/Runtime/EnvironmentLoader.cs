@@ -45,6 +45,7 @@ public class EnvironmentLoader
         config.Features = raw.Features;
         config.ModulePages = raw.ModulePages;
         config.Nex = raw.Nex;
+        config.RomDisk = raw.RomDisk;
 
         // プログラムを置いてよい範囲 (area_start / area_end) と、検査でスタックに取る大きさ (stack_size)。3 つそろって使う
         bool hasAreaStart = !string.IsNullOrEmpty(raw.AreaStart), hasAreaEnd = !string.IsNullOrEmpty(raw.AreaEnd);
@@ -582,6 +583,9 @@ public class EnvironmentLoader
 
         [YamlMember(Alias = "nex")]
         public bool Nex { get; set; }
+
+        [YamlMember(Alias = "romdisk")]
+        public bool RomDisk { get; set; }
 
         [YamlMember(Alias = "libraries")]
         public List<string>? Libraries { get; set; }

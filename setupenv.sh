@@ -142,6 +142,23 @@ rm dosformsx.dsk
 rm dos2formsx.dsk
 rm dosformsx_016.zip
 
+# MSX の ROM ディスク (slangbuild --emit romdisk) 用: Tablacus DISK ROM Lite と似非DOS for MSX (どちらも MIT)。
+# tools/romdisk/ に置く (リポジトリには入れない)。版を変えるときは SHA-256 も一緒に変える
+ROMDISK_DIR=${CURPATH}tools/romdisk
+mkdir -p $ROMDISK_DIR
+FetchCheck() {
+  curl -fsSL "$1" -o "$3" || Error
+  if which sha256sum >/dev/null 2>&1; then SUM=$(sha256sum "$3" | cut -d' ' -f1); else SUM=$(shasum -a 256 "$3" | cut -d' ' -f1); fi
+  if [ "$SUM" != "$2" ]; then echo "SHA-256 mismatch: $1"; Error; fi
+}
+FetchCheck https://github.com/tablacus/TablacusDiskRomLite/releases/download/0.7.4.6/TablacusDiskRomLite_0_7_4_6.zip 52010f00509a2de7dd09763a430536f73d67b022811836cc713efd8f53a87f3d drl.zip
+unzip -xo drl.zip DISKROM64K.BIN DISKROM64K32.BIN td24kb.dsk -d $ROMDISK_DIR || Error
+FetchCheck https://github.com/tablacus/dosformsx/releases/download/0.27/dosformsx_027.zip a803dfc203a487b7b12ac6a678e55502771d0d2a2e5fb961097c84b4a18f284d dfm.zip
+unzip -xo dfm.zip dosformsx.dsk -d $ROMDISK_DIR || Error
+FetchCheck https://raw.githubusercontent.com/tablacus/TablacusDiskRomLite/53672d42c434b545649ccef818499d9ee781fbdd/LICENSE bbfe1e24d1785b3588592389ca2c5820e9a969e7fc5d096b6e0cf3859cfb59b4 $ROMDISK_DIR/LICENSE-TablacusDiskRomLite.txt
+FetchCheck https://raw.githubusercontent.com/tablacus/dosformsx/b347c89a249d482d50d471260b877e69469a0e26/LICENSE a5656d6364c84476a6a95ebc98f4c26801ae56a81419a3f59ab43af1e373c351 $ROMDISK_DIR/LICENSE-dosformsx.txt
+rm drl.zip dfm.zip
+
 # WLA-DX (wla-z80 / wlalink): banjo (Furnace) サウンドドライバ sample
 # (examples/X1_BANJO, examples/X1_BANJO_MULTI) のビルドに必要。
 # 他ツールと違い PATH の通った場所にあるシステムバイナリとして使う想定のため

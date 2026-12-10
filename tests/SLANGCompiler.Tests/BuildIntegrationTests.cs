@@ -48,6 +48,9 @@ public class BuildIntegrationTests : IDisposable
         }
     }
 
+    /// <summary>slangbuild に渡すほかの環境変数 (ROM ディスクの道具の置き場など)</summary>
+    private readonly Dictionary<string, string> _extraEnv = new();
+
     private (int ExitCode, string Stdout, string Stderr) RunSlangbuild(
         string inputPath, params string[] extraArgs)
         => RunSlangbuildWithSlangHome(_projectRoot, inputPath, extraArgs);
@@ -69,6 +72,7 @@ public class BuildIntegrationTests : IDisposable
         // 読ませる)。InstalledEnv テスト等は mock install dir を渡す
         psi.Environment["SLANG_HOME"] = slangHome;
         psi.Environment["MSBUILDDISABLENODEREUSE"] = "1";
+        foreach (var (k, v) in _extraEnv) psi.Environment[k] = v;
         psi.ArgumentList.Add("run");
         psi.ArgumentList.Add("--project");
         psi.ArgumentList.Add(buildProject);
@@ -326,6 +330,134 @@ public class BuildIntegrationTests : IDisposable
             Assert.NotEqual(0, code);
             Assert.Contains("4000H-CFFFH", stderr);
         }
+    }
+
+    private const string HelloSl = "MAIN() BEGIN PRINT(\"HI\", /); END;\n";
+
+    [Theory]
+    [InlineData("msx2", null, 8192 + 737280)]
+    [InlineData("msxlsx", "16k", 8192 + 737280)]
+    [InlineData("msx2", "32k", 32768)]
+    public void RomDisk_BuildsRomWithComAndAutoexec(string env, string? type, int size)
+    {
+        // DISK ROM Lite・似非DOS の代わりに、同じ形の小さな物を置き場に置く
+        _extraEnv["SLANG_ROMDISK_DIR"] = RomDiskBuilderTests.FakeToolsDir(Path.Combine(_tempDir, "romdisk"));
+        var slPath = Path.Combine(_tempDir, "hello.SL");
+        File.WriteAllText(slPath, HelloSl);
+        var data = Path.Combine(_tempDir, "data.txt");
+        File.WriteAllText(data, "SLANG FILE OK\r\n");
+        var args = new List<string> { "-E", env, "--emit", "romdisk", "--romdisk-add", data };
+        if (type != null) { args.Add("--rom-type"); args.Add(type); }
+        var (code, stdout, stderr) = RunSlangbuild(slPath, args.ToArray());
+        Assert.True(code == 0, $"build failed. stdout: {stdout} stderr: {stderr}");
+        var rom = File.ReadAllBytes(Path.Combine(_tempDir, "hello.ROM"));
+        Assert.Equal(size, rom.Length);
+        var files = SLANGCompiler.Build.RomDiskBuilder.ReadFiles(rom[8192..]);
+        // 組んだ COM は AUTOEXEC.COM の名前で入る (似非DOS が起動するとそのまま走る)
+        Assert.Equal(File.ReadAllBytes(Path.Combine(_tempDir, "hello.bin")), files["AUTOEXEC.COM"]);
+        Assert.DoesNotContain("AUTOEXEC.BAT", files.Keys);
+        Assert.DoesNotContain("HELLO.COM", files.Keys);
+        Assert.Equal("SLANG FILE OK\r\n", System.Text.Encoding.ASCII.GetString(files["DATA.TXT"]));
+        Assert.Contains("MIT License", File.ReadAllText(Path.Combine(_tempDir, "hello.ROM.LICENSES.txt")));
+    }
+
+    [Fact]
+    public void RomDisk_WithModules_PutsOverlaysAsMnBin()
+    {
+        // msx2 の env には overlay_name が無い。オーバーレイは M0.BIN・M1.BIN の名前で ROM ディスクに入る
+        _extraEnv["SLANG_ROMDISK_DIR"] = RomDiskBuilderTests.FakeToolsDir(Path.Combine(_tempDir, "romdisk"));
+        var slPath = Path.Combine(_tempDir, "mod.SL");
+        File.WriteAllText(slPath, "VAR R; MAIN() BEGIN PRINT(\"HI\", /); END;\n"
+            + "#MODULE $C000\nFA(X) BEGIN RETURN X + 1; END;\n#END\n"
+            + "#MODULE $C000\nFB(X) BEGIN RETURN X + 2; END;\n#END\n");
+        var (code, stdout, stderr) = RunSlangbuild(slPath, "-E", "msx2", "--emit", "romdisk", "--keep-asm");
+        Assert.True(code == 0, $"build failed. stdout: {stdout} stderr: {stderr}");
+        var files = SLANGCompiler.Build.RomDiskBuilder.ReadFiles(File.ReadAllBytes(Path.Combine(_tempDir, "mod.ROM"))[8192..]);
+        Assert.Contains("M0.BIN", files.Keys);
+        Assert.Contains("M1.BIN", files.Keys);
+        var m0 = Directory.GetFiles(_tempDir, "mod._m0.bin").Single();
+        Assert.Equal(File.ReadAllBytes(m0), files["M0.BIN"]);
+    }
+
+    [Theory]
+    [InlineData("dir")]
+    [InlineData("autoexec")]
+    public void RomDisk_AnyProgramName_IsAutoexecCom(string name)
+    {
+        // 名前によらず AUTOEXEC.COM で入る (DIR のような内部コマンドの名前でも、COM が走る)
+        _extraEnv["SLANG_ROMDISK_DIR"] = RomDiskBuilderTests.FakeToolsDir(Path.Combine(_tempDir, "romdisk"));
+        var slPath = Path.Combine(_tempDir, name + ".SL");
+        File.WriteAllText(slPath, HelloSl);
+        var (code, stdout, stderr) = RunSlangbuild(slPath, "-E", "msx2", "--emit", "romdisk");
+        Assert.True(code == 0, $"build failed. stdout: {stdout} stderr: {stderr}");
+        var files = SLANGCompiler.Build.RomDiskBuilder.ReadFiles(File.ReadAllBytes(Path.Combine(_tempDir, name + ".ROM"))[8192..]);
+        Assert.Equal(new[] { "DOS.SYS", "COMMAND.COM", "AUTOEXEC.COM" }, files.Keys);
+        Assert.Equal(File.ReadAllBytes(Path.Combine(_tempDir, name + ".bin")), files["AUTOEXEC.COM"]);
+    }
+
+    [Theory]
+    [InlineData("autoexec.com")]
+    [InlineData("autoexec.bat")]
+    public void RomDisk_AddingAutoexec_Stops(string addName)
+    {
+        _extraEnv["SLANG_ROMDISK_DIR"] = RomDiskBuilderTests.FakeToolsDir(Path.Combine(_tempDir, "romdisk"));
+        var slPath = Path.Combine(_tempDir, "hello.SL");
+        File.WriteAllText(slPath, HelloSl);
+        var add = Path.Combine(_tempDir, addName);
+        File.WriteAllText(add, "X");
+        var (code, _, stderr) = RunSlangbuild(slPath, "-E", "msx2", "--emit", "romdisk", "--romdisk-add", add);
+        Assert.NotEqual(0, code);
+        Assert.Contains(addName.ToUpperInvariant(), stderr);
+    }
+
+    [Fact]
+    public void RomDisk_32kThatDoesNotFit_Stops()
+    {
+        _extraEnv["SLANG_ROMDISK_DIR"] = RomDiskBuilderTests.FakeToolsDir(Path.Combine(_tempDir, "romdisk"));
+        var slPath = Path.Combine(_tempDir, "hello.SL");
+        File.WriteAllText(slPath, HelloSl);
+        var big = Path.Combine(_tempDir, "big.dat");
+        File.WriteAllBytes(big, new byte[20000]);
+        var (code, _, stderr) = RunSlangbuild(slPath, "-E", "msx2", "--emit", "romdisk", "--rom-type", "32k", "--romdisk-add", big);
+        Assert.NotEqual(0, code);
+        Assert.Contains("do not fit", stderr);
+    }
+
+    [Theory]
+    [InlineData("lsx")]
+    [InlineData("msxrom")]
+    [InlineData("zxn")]
+    public void RomDisk_OtherEnvs_Stop(string env)
+    {
+        var slPath = Path.Combine(_tempDir, "hello.SL");
+        File.WriteAllText(slPath, HelloSl);
+        var (code, _, stderr) = RunSlangbuild(slPath, "-E", env, "--emit", "romdisk");
+        Assert.NotEqual(0, code);
+        Assert.Contains("romdisk: true", stderr);
+    }
+
+    [Fact]
+    public void RomDisk_WithoutTools_SaysSetupTools()
+    {
+        _extraEnv["SLANG_ROMDISK_DIR"] = Path.Combine(_tempDir, "no-such-dir");
+        var slPath = Path.Combine(_tempDir, "hello.SL");
+        File.WriteAllText(slPath, HelloSl);
+        var (code, _, stderr) = RunSlangbuild(slPath, "-E", "msx2", "--emit", "romdisk");
+        Assert.NotEqual(0, code);
+        Assert.Contains("make setup-tools", stderr);
+    }
+
+    [Theory]
+    [InlineData("--emit", "romdisk", "--rom-type", "64k")]
+    [InlineData("--rom-type", "8k", "--emit", "bin")]
+    [InlineData("--romdisk-add", "x.dat", "--emit", "bin")]
+    public void RomDisk_BadOptions_Stop(params string[] opts)
+    {
+        var slPath = Path.Combine(_tempDir, "hello.SL");
+        File.WriteAllText(slPath, HelloSl);
+        var (code, _, stderr) = RunSlangbuild(slPath, new[] { "-E", "msx2" }.Concat(opts).ToArray());
+        Assert.NotEqual(0, code);
+        Assert.Contains("rom", stderr.ToLowerInvariant());
     }
 
     [Theory]

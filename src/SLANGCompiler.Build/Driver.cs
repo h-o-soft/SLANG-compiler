@@ -73,6 +73,12 @@ public class Driver
         /// 省略時 0)。 stage 順 = tape 物理順 = SLANG の MTREAD 呼び出し順。</summary>
         public List<string> TapeAddSpecs { get; } = new();
 
+        /// <summary>`--rom-type 8k|16k|32k`。EmitMode == "romdisk" 時のみ。既定 8k</summary>
+        public string? RomType { get; set; }
+
+        /// <summary>`--romdisk-add <file>` (repeatable)。EmitMode == "romdisk" 時、ROM ディスクに足すファイル</summary>
+        public List<string> RomDiskAddSpecs { get; } = new();
+
         // === Phase B+: SLFS (= --emit disk + disk.tool: slfs-pack) 関連 ===
         /// <summary>`--slfs-add <name>:<path>` or `--slfs-add <dir>` (repeatable)。
         /// disk.tool == "slfs-pack" 時の asset list (= SLFS dir entry)。
@@ -227,6 +233,12 @@ public class Driver
         // Z80 backend + OutputFormat null/bin のみ許容、 cmt / c_source は reject。
         // Driver.RunOscarC は別 path で Z80 dispatch 前に分岐するため、 ここでは
         // Z80 backend 想定の OutputFormat check のみ。
+        if (_opts.EmitMode == "romdisk" && !envConfig.RomDisk)
+        {
+            Console.Error.WriteLine($"slangbuild: --emit romdisk requires an env with romdisk: true (msx2, msxlsx) (env: {envPath})");
+            return 1;
+        }
+
         if (_opts.EmitMode == "nex" && !envConfig.Nex)
         {
             Console.Error.WriteLine($"slangbuild: --emit nex requires an env with nex: true (zxn) (env: {envPath})");
@@ -527,6 +539,14 @@ public class Driver
             {
                 int nexRc = WriteNex(mainBin, mainSym, modulesPath, renamedOverlayBins, outputBase);
                 if (nexRc != 0) return nexRc;
+            }
+
+            // === Step 4 (msx2・msxlsx): --emit romdisk → DISK ROM Lite + 似非DOS の ROM ===
+            if (_opts.EmitMode == "romdisk")
+            {
+                _envOverlayNamed = !string.IsNullOrEmpty(envConfig.OverlayName);
+                int romRc = WriteRomDisk(mainBin, renamedOverlayBins, outputBase);
+                if (romRc != 0) return romRc;
             }
 
             if (_opts.EmitMode == "tape" && envConfig.Tape?.Format == "zx")
@@ -920,6 +940,50 @@ public class Driver
             return 1;
         }
         return 0;
+    }
+
+    /// <summary>env に overlay_name があり、オーバーレイの bin がもうその名前になっているか (WriteRomDisk の名前の決め方)</summary>
+    private bool _envOverlayNamed;
+
+    /// <summary>
+    /// MSX の ROM ディスク (DISK ROM Lite + 似非DOS)。主の COM を AUTOEXEC.COM の名前で、オーバーレイ・
+    /// --romdisk-add のファイルと一緒にディスクに入れる (似非DOS は起動すると AUTOEXEC.COM をそのまま走らせる)。
+    /// &lt;出力名&gt;.ROM と、中に入れた DISK ROM Lite・似非DOS のライセンスの文 (&lt;出力名&gt;.ROM.LICENSES.txt) を書く
+    /// </summary>
+    private int WriteRomDisk(string mainBin, List<string> overlayBins, string outputBase)
+    {
+        try
+        {
+            var type = RomDiskBuilder.ParseRomType(_opts.RomType ?? "8k");
+            var toolsDir = _resolver.ResolveRomDiskDir();
+            var tools = RomDiskBuilder.LoadTools(toolsDir);
+            var files = new List<(string, byte[])>();
+            // オーバーレイ (#MODULE) は、env の overlay_name で名前を付けてあればその名前、無ければ M{番号}.BIN
+            // (lsx の env と同じ決まり)。プログラムはこの名前で FOPEN して読み込む
+            for (int i = 0; i < overlayBins.Count; i++)
+            {
+                var ovName = Path.GetFileName(overlayBins[i]);
+                var dosName = _envOverlayNamed ? ovName : $"M{i}.BIN";
+                files.Add((RomDiskBuilder.ToDosName(dosName), File.ReadAllBytes(overlayBins[i])));
+            }
+            foreach (var add in _opts.RomDiskAddSpecs)
+            {
+                if (!File.Exists(add)) throw new RomDiskException($"--romdisk-add: file not found: {add}");
+                files.Add((RomDiskBuilder.ToDosName(Path.GetFileName(add)), File.ReadAllBytes(add)));
+            }
+            var rom = RomDiskBuilder.BuildRom(tools, type, File.ReadAllBytes(mainBin), files);
+            File.WriteAllBytes(outputBase + ".ROM", rom);
+            File.WriteAllText(outputBase + ".ROM.LICENSES.txt",
+                "This ROM image contains the following software, under the MIT License.\n\n" + tools.Licenses);
+            if (_opts.Verbose)
+                Console.Error.WriteLine($"slangbuild: romdisk: wrote {outputBase}.ROM ({rom.Length} bytes, {_opts.RomType ?? "8k"}, tools {toolsDir})");
+            return 0;
+        }
+        catch (RomDiskException e)
+        {
+            Console.Error.WriteLine($"slangbuild: error: {e.Message}");
+            return 1;
+        }
     }
 
     /// <summary>
