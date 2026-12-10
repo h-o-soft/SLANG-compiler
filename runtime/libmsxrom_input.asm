@@ -94,7 +94,11 @@ LD A,C
 CALL $00A2              ; CHPUT
 JR .loop
 .full
+PUSH BC                 ; BEEP は BC・DE・HL も壊す
+PUSH DE
 CALL $00C0              ; BEEP
+POP DE
+POP BC
 JR .loop
 .bs
 LD A,B

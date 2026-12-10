@@ -383,9 +383,11 @@ public class CodeGenerator
             // スタックの初めの番地 (env に stack_top のあるときだけ)。ソースの CONST __STACKTOP が優先
             if (_envConfig.StackTop.HasValue)
             {
-                if (_module.StackTopInvalid)
+                if (_envConfig.StackFixed && (_module.StackTop != null || _module.StackTopInvalid))
+                    _diagnostics?.Error("CONST __STACKTOP is not supported in this environment (the stack is the one the OS or BIOS gives)", _module.StackTopSpan);
+                else if (_module.StackTopInvalid)
                     _diagnostics?.Error("CONST __STACKTOP must be a number from 0 to 65535", _module.StackTopSpan);
-                _e.Raw($"__STACKTOP EQU ${(_module.StackTop ?? _envConfig.StackTop.Value):X4}");
+                _e.Raw($"__STACKTOP EQU ${(_envConfig.StackFixed ? _envConfig.StackTop.Value : _module.StackTop ?? _envConfig.StackTop.Value):X4}");
             }
 
             // 0000H〜1FFFH に置くページ (env に lowram のあるときで、CONST __LOWRAM が 18〜222 のときだけ)

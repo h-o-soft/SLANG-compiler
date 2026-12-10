@@ -72,6 +72,7 @@ public class EnvironmentLoader
 
         // コード領域の読取専用フラグ（ROM環境）
         config.CodeReadonly = raw.CodeReadonly;
+        config.StackFixed = raw.StackFixed;
 
         // backend: コンパイラ backend 種別 (= 出力経路の選択)。
         // 未指定 / "z80" = BackendKind.Z80 (既存挙動)、"oscar_c" = BackendKind.OscarC。
@@ -560,6 +561,9 @@ public class EnvironmentLoader
 
         [YamlMember(Alias = "code_end")]
         public string? CodeEnd { get; set; }
+
+        [YamlMember(Alias = "stack_fixed")]
+        public bool StackFixed { get; set; }
 
         [YamlMember(Alias = "norom")]
         public bool NoRom { get; set; }

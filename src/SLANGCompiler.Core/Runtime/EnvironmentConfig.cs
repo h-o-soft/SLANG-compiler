@@ -42,6 +42,9 @@ public class EnvironmentConfig
     /// <summary>コードだけの上限 (env の code_end。排他)。ある env だけ、置き場の検査でコード (__CODE__〜SLANG_PROG_END) を
     /// area_end でなくこの番地と比べる (いまは msxrom。ROM は 4000H〜BFFFH、WORK・スタックは C000H〜の RAM)</summary>
     public int? CodeEnd { get; set; }
+    /// <summary>stack_top が置き場の検査のためだけの env (stack_fixed: true)。SP は OS・BIOS が用意したままで
+    /// SLANGINIT が __STACKTOP を読まないので、ソースの `CONST __STACKTOP` はエラーにする (いまは msx2・msxlsx・msxrom)</summary>
+    public bool StackFixed { get; set; }
     /// <summary>ROM を使わない版の断片 (名前__NOROM) がある env (norom: true)。ソースの大域の `CONST __NOROM = 1;` で、
     /// コード生成の前に `X` の中身を `X__NOROM` のものに差し替える (いまは zxn だけ)</summary>
     public bool NoRom { get; set; }

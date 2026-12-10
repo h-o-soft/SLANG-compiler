@@ -279,7 +279,8 @@ public class BuildIntegrationTests : IDisposable
     [InlineData("", true, null)]
     [InlineData("ORG $BF00;", true, null)]                      // ROM の終わり (BFFFH) の手前で収まる
     [InlineData("ORG $BFF8;", false, "Code does not fit")]     // ROM (4000H〜BFFFH) を越える
-    [InlineData("WORK $F000;", false, "Areas overlap or leave 4000H-F37FH")]   // WORK がスタックの範囲 (F180H〜) に入る
+    [InlineData("WORK $F000;", false, "Areas overlap or leave C000H-F37FH")]   // WORK がスタックの範囲 (F180H〜) に入る
+    [InlineData("WORK $8000;", false, "Areas overlap or leave C000H-F37FH")]   // WORK が ROM の中 (RAM は C000H から)
     public void MsxRom_AreaCheck(string head, bool ok, string? message)
     {
         // msxrom は、コード (ROM) が 4000H〜BFFFH (code_end)、WORK・スタックが C000H〜F37FH に収まることを調べる
@@ -293,6 +294,20 @@ public class BuildIntegrationTests : IDisposable
             Assert.NotEqual(0, code);
             Assert.Contains(message!, stderr);
         }
+    }
+
+    [Theory]
+    [InlineData("msx2")]
+    [InlineData("msxlsx")]
+    [InlineData("msxrom")]
+    public void Msx_StackTopConst_IsAnError(string env)
+    {
+        // msx2・msxlsx・msxrom のスタックは DOS・BIOS が用意したまま (stack_top は検査のためだけ)。動かせないので CONST __STACKTOP はエラー
+        var slPath = Path.Combine(_tempDir, "stk.SL");
+        File.WriteAllText(slPath, "CONST __STACKTOP = $E000;\nMAIN() BEGIN VAR X; X = 1; END;\n");
+        var (code, _, stderr) = RunSlangbuild(slPath, "-E", env);
+        Assert.NotEqual(0, code);
+        Assert.Contains("CONST __STACKTOP is not supported", stderr);
     }
 
     [Theory]

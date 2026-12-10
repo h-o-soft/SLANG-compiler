@@ -34,8 +34,9 @@ public class MsxRomInputTests
                 case "$00a2":   // CHPUT
                     Printed.Add(c.A);
                     return true;
-                case "$00c0":   // BEEP
+                case "$00c0":   // BEEP (AF・BC・DE・HL を壊す)
                     Beeps++;
+                    c.A = 0x55; c.BC = 0xDEAD; c.DE = 0xBEEF; c.HL = 0xCAFE;
                     return true;
             }
             return false;

@@ -1035,7 +1035,11 @@ public class Driver
             Console.Error.WriteLine($"slangbuild: error: Code does not fit ({detail}; area {codeArea})");
             return 1;
         }
-        bool ok = areas.All(a => a.Lo <= a.Hi && a.Lo >= start && a.Hi <= end);
+        // code_end のある env では、WORK・スタックは code_end から (ROM の後ろの RAM)
+        int ramStart = env.CodeEnd ?? start;
+        if (env.CodeEnd.HasValue)
+            area = $"{ramStart:X4}H-{end - 1:X4}H";
+        bool ok = areas.All(a => a.Lo <= a.Hi && a.Lo >= (a.Name == "code" ? start : ramStart) && a.Hi <= end);
         for (int i = 0; ok && i < areas.Length; i++)
             for (int j = i + 1; ok && j < areas.Length; j++)
                 if (areas[i].Lo < areas[j].Hi && areas[j].Lo < areas[i].Hi)
