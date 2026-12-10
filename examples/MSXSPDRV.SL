@@ -1,8 +1,6 @@
 
 #INCLUDE MSXGRP.LIB
 
-CONST ASM MSXROMADR = $4000; 
-
 CONST CHARS=_chars, COLORS=_colors;
 CONST PLAYERPAT=_playerpat;
 

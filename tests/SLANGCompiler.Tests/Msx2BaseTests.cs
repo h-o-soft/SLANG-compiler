@@ -304,7 +304,7 @@ public class Msx2BaseTests : IDisposable
         var sl = Path.Combine(_dir, $"{name}_{env}.SL");
         var asm = Path.ChangeExtension(sl, ".ASM");
         var bin = Path.ChangeExtension(sl, ".bin");
-        File.WriteAllText(sl, (env == "msxlsx" ? "CONST ASM MSXROMADR = 0;\n" : "") + source);
+        File.WriteAllText(sl, source);
         var (code, output) = Run(TestTools.SlangcPath, "-E", env, sl, "-o", asm);
         Assert.True(code == 0, output);
         (code, output) = Run(asmTool, "-i", asm, "-bin", bin, "-f");
@@ -316,14 +316,35 @@ public class Msx2BaseTests : IDisposable
     private const string Hello = "MAIN()\nBEGIN\n  PRINT(\"HI\", /);\nEND;\n";
 
     /// <summary>msx2 の ASM は SLANGINIT の後ろで 4000H の ORG に切り替わり、__CODE__ はその後ろ</summary>
-    [SkippableFact]
-    public void Msx2_SplitsAfterSlangInit()
+    [SkippableTheory]
+    [InlineData("msx2")]
+    [InlineData("msxlsx")]   // msx2 と同じ部品 (互換のための名前)
+    public void Msx2_SplitsAfterSlangInit(string env)
     {
-        var asm = Build("msx2", "HELLO", Hello);
+        var asm = Build(env, "HELLO", Hello);
         Assert.Single(Regex.Matches(asm, @"(?m)^SLANG_INIT_END:"));
         var split = Regex.Match(asm, @"(?m)^SLANG_INIT_END:\s*\n#IF SLANG_INIT_END > \$4000\n#ERROR .*\n#ENDIF\n\s*ORG\s+\$4000,SLANG_INIT_END-\$0100\s*\n__CODE__:");
         Assert.True(split.Success, "SLANG_INIT_END の後に ORG $4000 と __CODE__");
         Assert.True(asm.IndexOf("CALL MAIN", StringComparison.Ordinal) < split.Index, "CALL MAIN は写す前の所 (SLANGINIT の中)");
+    }
+
+    /// <summary>前の msxlsx のソース (CONST ASM MSXROMADR を書いた物) も、そのまま組める (書いた値は使われない)</summary>
+    [SkippableTheory]
+    [InlineData("$4000")]
+    [InlineData("0")]
+    public void Msxlsx_OldSourceWithMsxRomAdr_StillAssembles(string value)
+    {
+        var asm = Build("msxlsx", "OLD", $"CONST ASM MSXROMADR = {value};\n" + Hello);
+        Assert.Matches(new Regex(@"(?m)^SLANG_INIT_END:"), asm);
+    }
+
+    /// <summary>msxlsx の env は msx2 と同じ部品を、同じ並びで読む。置き方 (run_org・置き場の範囲) も同じ</summary>
+    [Fact]
+    public void Msxlsx_UsesTheSamePartsAsMsx2()
+    {
+        string[] Keys(string env) => File.ReadAllLines(Path.Combine(_repo, "runtime", "env", env + ".env"))
+            .Select(l => l.Split('#')[0].Trim()).Where(l => l != "" && !l.StartsWith("env_type") && !l.StartsWith("os_type")).ToArray();
+        Assert.Equal(Keys("msx2"), Keys("msxlsx"));
     }
 
     /// <summary>run_org の無い env の ASM に、切り替えは出ない</summary>

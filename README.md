@@ -160,6 +160,14 @@ MSX の DOS (MSX-DOS2・Nextor・MSX-DOS1・似非DOS など) の上で動く CO
 - **`SCREEN(x,y)`** は VRAM を読みます (SCREEN 0・1 のとき。ほかのモードでは 0)。
 - `#MODULE` (オーバーレイ) は、モジュールの番地を 4000H〜 の本体と重ならないように決めてください。
 
+### msxlsx
+
+msx2 と同じ部品・同じ置き方の、互換のための名前です (env_type・os_type は前のまま 4・3)。前は LSX-Dodgers の MSX 版向けの別の環境でした。今の msxlsx は msx2 と同じなので、次の 3 点が前と変わります。
+
+- `CONST ASM MSXROMADR` は書かなくてよくなりました。書いても使われません。実行部はいつも 4000H へ写します。前に `MSXROMADR = 0` で 0100H から動かしていた大きいプログラムは、置ける大きさ (約 38KB) を越えると組めません。
+- `FSEEK(f, offset, 2)` (終わりから) は「終わり + offset (符号付き)」です。前の msxlsx (と lsx) は「終わり − offset」でした。
+- ファイルの関数は、MSX-DOS2・Nextor の上ではハンドルを使います (フォルダの中のファイルも開けます)。
+
 ## msxrom ( MSX )
 
 MSXのROMカートリッジ用の環境です。
@@ -293,8 +301,7 @@ SLANG Compilerはランタイムライブラリとして、`runtime/` フォル�
 * libsoroban.asm — 実数演算ライブラリSOROBAN
 
 ## MSX関連ライブラリ
-* libmsx2_base.asm — MSX の DOS 用 (msx2。実行部を 4000H へ写す・終わるときに戻す)
-* libmsxlsx_base.asm — MSX + LSX-Dodgers用
+* libmsx2_base.asm — MSX の DOS 用 (msx2・msxlsx。実行部を 4000H へ写す・終わるときに戻す)
 * libmsxrom_base.asm — MSX ROMカートリッジ用
 * libmsxrom_print.asm — MSX ROM環境用文字表示
 * libmsxrom_input.asm — MSX ROM環境用入力
@@ -438,7 +445,7 @@ make TARGET=examples/STARS ENV=x1 run
 | sosx1 | S-OS for SHARP X1（X1固有ライブラリ同梱・従来のsos互換） |
 | msx2 | MSX-DOS2 |
 | msxrom | MSX ROMカートリッジ |
-| msxlsx | MSX + LSX-Dodgers |
+| msxlsx | msx2 と同じ (互換のための名前) |
 | pc80mk2 | PC-8001mkII |
 | pc80mk2x | PC-8001mkII (XBIOS 直接環境) |
 | pc80mk2xsd | PC-8001mkII (XBIOS 直接環境、SD カード経路) |

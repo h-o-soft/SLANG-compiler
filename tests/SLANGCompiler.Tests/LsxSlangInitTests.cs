@@ -4,7 +4,7 @@ using Xunit;
 namespace SLANGCompiler.Tests;
 
 /// <summary>
-/// LSX-Dodgers・MSX-DOS 系の env (liblsx_base・libmsxlsx_base) の SLANGINIT。
+/// LSX-Dodgers・MSX-DOS 系の env (liblsx_base・libmsx2_base) の SLANGINIT。
 /// ウォームブートの飛び先の控え (WBOOTBK) は WORK の中にあるので、WORK を 0 にした後で控えること
 /// (前で控えると 0 に戻り、STOP() が 0001H に 0 を書いて OS に戻れない)
 /// </summary>
@@ -40,7 +40,7 @@ END;
     {
         var sl = Path.Combine(_dir, $"STOP_{env}.SL");
         var asmPath = Path.ChangeExtension(sl, ".ASM");
-        File.WriteAllText(sl, (env == "msxlsx" ? "CONST ASM MSXROMADR = 0;\n" : "") + UsesStop);
+        File.WriteAllText(sl, UsesStop);
         var psi = new ProcessStartInfo(TestTools.SlangcPath)
         {
             WorkingDirectory = _repo,
