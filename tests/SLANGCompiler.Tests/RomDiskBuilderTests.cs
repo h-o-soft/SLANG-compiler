@@ -166,13 +166,13 @@ public class RomDiskBuilderTests
         {
             var tools = RomDiskBuilder.LoadTools(dir);
             var com = Bytes(1000, 9);
-            var rom = RomDiskBuilder.BuildRom(tools, type, "HELLO.COM", new List<(string, byte[])> { ("HELLO.COM", com), ("DATA.TXT", Bytes(15, 3)) });
+            var rom = RomDiskBuilder.BuildRom(tools, type, com, new List<(string, byte[])> { ("DATA.TXT", Bytes(15, 3)) });
             Assert.Equal(size, rom.Length);
             Assert.All(rom[..8192], b => Assert.Equal(head, b));
             var files = RomDiskBuilder.ReadFiles(rom[8192..]);
-            Assert.Equal(new[] { "DOS.SYS", "COMMAND.COM", "AUTOEXEC.BAT", "HELLO.COM", "DATA.TXT" }, files.Keys);
-            Assert.Equal("HELLO.COM\r\n", Encoding.ASCII.GetString(files["AUTOEXEC.BAT"]));   // 拡張子まで書く (DIR などの内部コマンドと取り違えない)
-            Assert.Equal(com, files["HELLO.COM"]);
+            // 主の COM は AUTOEXEC.COM の名前で入る (似非DOS が起動するとそのまま走る)。AUTOEXEC.BAT は無い
+            Assert.Equal(new[] { "DOS.SYS", "COMMAND.COM", "AUTOEXEC.COM", "DATA.TXT" }, files.Keys);
+            Assert.Equal(com, files["AUTOEXEC.COM"]);
             Assert.Equal(Enumerable.Repeat((byte)0xD5, 1690).ToArray(), files["DOS.SYS"]);
             // ブートのコードは似非DOS のディスクの物
             Assert.Equal(FakeBoot, rom[(8192 + 0x1E)..(8192 + 0x1E + FakeBoot.Length)]);
@@ -182,15 +182,20 @@ public class RomDiskBuilderTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
-    [Fact]
-    public void Rom_NameUsedByTheDisk_Stops()
+    [Theory]
+    [InlineData("AUTOEXEC.COM")]
+    [InlineData("AUTOEXEC.BAT")]
+    [InlineData("COMMAND.COM")]
+    [InlineData("DOS.SYS")]
+    public void Rom_NameUsedByTheDisk_Stops(string name)
     {
         var dir = FakeToolsDir(Path.Combine(Path.GetTempPath(), "slang_romdisk_" + Guid.NewGuid().ToString("N")));
         try
         {
             var tools = RomDiskBuilder.LoadTools(dir);
-            Assert.Throws<RomDiskException>(() => RomDiskBuilder.BuildRom(tools, RomDiskBuilder.RomType.Bank8K, "A.COM",
-                new List<(string, byte[])> { ("A.COM", new byte[1]), ("AUTOEXEC.BAT", new byte[1]) }));
+            var e = Assert.Throws<RomDiskException>(() => RomDiskBuilder.BuildRom(tools, RomDiskBuilder.RomType.Bank8K, new byte[1],
+                new List<(string, byte[])> { ("A.DAT", new byte[1]), (name, new byte[1]) }));
+            Assert.Contains(name, e.Message);
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }

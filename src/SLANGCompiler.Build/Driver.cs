@@ -942,18 +942,14 @@ public class Driver
         return 0;
     }
 
-    /// <summary>
-    /// ZX Spectrum Next の NEX を書く (--emit nex、env の nex)。本体 (PC = __CODE__、SP = __STACKTOP)、
-    /// #MODULE $addr PAGE n のモジュール (PAGE の無いモジュールはエラー)、ソースの //#PAGE ページ ファイル のデータ。NexImage を見る
-    /// </summary>
-    /// <summary>
-    /// MSX の ROM ディスク (DISK ROM Lite + 似非DOS)。主の COM (名前は出力名を 8.3 にした物)・オーバーレイ・
-    /// --romdisk-add のファイルをディスクに入れ、AUTOEXEC.BAT から主の COM を走らせる。
-    /// &lt;出力名&gt;.ROM と、中に入れた DISK ROM Lite・似非DOS のライセンスの文 (&lt;出力名&gt;.ROM.LICENSES.txt) を書く
-    /// </summary>
     /// <summary>env に overlay_name があり、オーバーレイの bin がもうその名前になっているか (WriteRomDisk の名前の決め方)</summary>
     private bool _envOverlayNamed;
 
+    /// <summary>
+    /// MSX の ROM ディスク (DISK ROM Lite + 似非DOS)。主の COM を AUTOEXEC.COM の名前で、オーバーレイ・
+    /// --romdisk-add のファイルと一緒にディスクに入れる (似非DOS は起動すると AUTOEXEC.COM をそのまま走らせる)。
+    /// &lt;出力名&gt;.ROM と、中に入れた DISK ROM Lite・似非DOS のライセンスの文 (&lt;出力名&gt;.ROM.LICENSES.txt) を書く
+    /// </summary>
     private int WriteRomDisk(string mainBin, List<string> overlayBins, string outputBase)
     {
         try
@@ -961,8 +957,7 @@ public class Driver
             var type = RomDiskBuilder.ParseRomType(_opts.RomType ?? "8k");
             var toolsDir = _resolver.ResolveRomDiskDir();
             var tools = RomDiskBuilder.LoadTools(toolsDir);
-            var mainName = RomDiskBuilder.ToDosName(Path.GetFileName(outputBase) + ".COM");
-            var files = new List<(string, byte[])> { (mainName, File.ReadAllBytes(mainBin)) };
+            var files = new List<(string, byte[])>();
             // オーバーレイ (#MODULE) は、env の overlay_name で名前を付けてあればその名前、無ければ M{番号}.BIN
             // (lsx の env と同じ決まり)。プログラムはこの名前で FOPEN して読み込む
             for (int i = 0; i < overlayBins.Count; i++)
@@ -976,7 +971,7 @@ public class Driver
                 if (!File.Exists(add)) throw new RomDiskException($"--romdisk-add: file not found: {add}");
                 files.Add((RomDiskBuilder.ToDosName(Path.GetFileName(add)), File.ReadAllBytes(add)));
             }
-            var rom = RomDiskBuilder.BuildRom(tools, type, mainName, files);
+            var rom = RomDiskBuilder.BuildRom(tools, type, File.ReadAllBytes(mainBin), files);
             File.WriteAllBytes(outputBase + ".ROM", rom);
             File.WriteAllText(outputBase + ".ROM.LICENSES.txt",
                 "This ROM image contains the following software, under the MIT License.\n\n" + tools.Licenses);
@@ -991,6 +986,10 @@ public class Driver
         }
     }
 
+    /// <summary>
+    /// ZX Spectrum Next の NEX を書く (--emit nex、env の nex)。本体 (PC = __CODE__、SP = __STACKTOP)、
+    /// #MODULE $addr PAGE n のモジュール (PAGE の無いモジュールはエラー)、ソースの //#PAGE ページ ファイル のデータ。NexImage を見る
+    /// </summary>
     private int WriteNex(string mainBin, string mainSym, string modulesPath, List<string> overlayBins, string outputBase)
     {
         try

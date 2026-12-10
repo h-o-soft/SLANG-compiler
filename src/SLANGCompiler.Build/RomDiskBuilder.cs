@@ -11,7 +11,7 @@ public class RomDiskException : Exception
 /// <summary>
 /// MSX の ROM ディスク (slangbuild --emit romdisk)。COM とファイルを FAT12 のディスクのイメージに入れ、
 /// DISK ROM Lite (64KB 対応版、8KB) の後ろにつないで ROM の像にする。ディスクからは似非DOS が起動し、
-/// AUTOEXEC.BAT が主の COM を走らせる。外の道具は使わない
+/// 主の COM は AUTOEXEC.COM の名前で入れ、似非DOS が起動するとそのまま走る。外の道具は使わない
 /// </summary>
 public static class RomDiskBuilder
 {
@@ -213,10 +213,11 @@ public static class RomDiskBuilder
     }
 
     /// <summary>
-    /// ROM の像を組む。files は主の COM・オーバーレイ・足すファイル (名前は 8.3 に直してあること)。
-    /// 似非DOS の DOS.SYS・COMMAND.COM と、mainName (拡張子まで) を走らせる AUTOEXEC.BAT を頭に足す
+    /// ROM の像を組む。mainCom は主の COM、files はオーバーレイ・足すファイル (名前は 8.3 に直してあること)。
+    /// 似非DOS の DOS.SYS・COMMAND.COM と、主の COM (AUTOEXEC.COM の名前。似非DOS は起動するとそのまま走らせる) を頭に置く。
+    /// AUTOEXEC.BAT も、どちらが走るか紛らわしいので files に入れさせない
     /// </summary>
-    public static byte[] BuildRom(Tools tools, RomType type, string mainName, IList<(string Name, byte[] Data)> files)
+    public static byte[] BuildRom(Tools tools, RomType type, byte[] mainCom, IList<(string Name, byte[] Data)> files)
     {
         var dos = ReadFiles(tools.DosDisk);
         foreach (var f in new[] { "DOS.SYS", "COMMAND.COM" })
@@ -225,12 +226,11 @@ public static class RomDiskBuilder
         {
             ("DOS.SYS", dos["DOS.SYS"]),
             ("COMMAND.COM", dos["COMMAND.COM"]),
-            // 拡張子まで書く (DIR・TYPE などの名前でも、内部コマンドでなくこの COM を走らせる)
-            ("AUTOEXEC.BAT", Encoding.ASCII.GetBytes(mainName + "\r\n")),
+            ("AUTOEXEC.COM", mainCom),
         };
         foreach (var f in files)
         {
-            if (all.Any(a => a.Item1 == f.Name))
+            if (all.Any(a => a.Item1 == f.Name) || f.Name == "AUTOEXEC.BAT")
                 throw new RomDiskException($"{f.Name} is used by the ROM disk itself (pick another name)");
             all.Add(f);
         }

@@ -353,8 +353,10 @@ public class BuildIntegrationTests : IDisposable
         var rom = File.ReadAllBytes(Path.Combine(_tempDir, "hello.ROM"));
         Assert.Equal(size, rom.Length);
         var files = SLANGCompiler.Build.RomDiskBuilder.ReadFiles(rom[8192..]);
-        Assert.Equal(File.ReadAllBytes(Path.Combine(_tempDir, "hello.bin")), files["HELLO.COM"]);
-        Assert.Equal("HELLO.COM\r\n", System.Text.Encoding.ASCII.GetString(files["AUTOEXEC.BAT"]));
+        // 組んだ COM は AUTOEXEC.COM の名前で入る (似非DOS が起動するとそのまま走る)
+        Assert.Equal(File.ReadAllBytes(Path.Combine(_tempDir, "hello.bin")), files["AUTOEXEC.COM"]);
+        Assert.DoesNotContain("AUTOEXEC.BAT", files.Keys);
+        Assert.DoesNotContain("HELLO.COM", files.Keys);
         Assert.Equal("SLANG FILE OK\r\n", System.Text.Encoding.ASCII.GetString(files["DATA.TXT"]));
         Assert.Contains("MIT License", File.ReadAllText(Path.Combine(_tempDir, "hello.ROM.LICENSES.txt")));
     }
@@ -379,18 +381,33 @@ public class BuildIntegrationTests : IDisposable
 
     [Theory]
     [InlineData("dir")]
-    [InlineData("type")]
-    public void RomDisk_NameOfABuiltInCommand_RunsTheCom(string name)
+    [InlineData("autoexec")]
+    public void RomDisk_AnyProgramName_IsAutoexecCom(string name)
     {
-        // AUTOEXEC.BAT には拡張子まで書く。DIR だけだと、似非DOS の COMMAND が内部コマンドの DIR を走らせてしまう
+        // 名前によらず AUTOEXEC.COM で入る (DIR のような内部コマンドの名前でも、COM が走る)
         _extraEnv["SLANG_ROMDISK_DIR"] = RomDiskBuilderTests.FakeToolsDir(Path.Combine(_tempDir, "romdisk"));
         var slPath = Path.Combine(_tempDir, name + ".SL");
         File.WriteAllText(slPath, HelloSl);
         var (code, stdout, stderr) = RunSlangbuild(slPath, "-E", "msx2", "--emit", "romdisk");
         Assert.True(code == 0, $"build failed. stdout: {stdout} stderr: {stderr}");
         var files = SLANGCompiler.Build.RomDiskBuilder.ReadFiles(File.ReadAllBytes(Path.Combine(_tempDir, name + ".ROM"))[8192..]);
-        Assert.Equal(name.ToUpperInvariant() + ".COM\r\n", System.Text.Encoding.ASCII.GetString(files["AUTOEXEC.BAT"]));
-        Assert.Contains(name.ToUpperInvariant() + ".COM", files.Keys);
+        Assert.Equal(new[] { "DOS.SYS", "COMMAND.COM", "AUTOEXEC.COM" }, files.Keys);
+        Assert.Equal(File.ReadAllBytes(Path.Combine(_tempDir, name + ".bin")), files["AUTOEXEC.COM"]);
+    }
+
+    [Theory]
+    [InlineData("autoexec.com")]
+    [InlineData("autoexec.bat")]
+    public void RomDisk_AddingAutoexec_Stops(string addName)
+    {
+        _extraEnv["SLANG_ROMDISK_DIR"] = RomDiskBuilderTests.FakeToolsDir(Path.Combine(_tempDir, "romdisk"));
+        var slPath = Path.Combine(_tempDir, "hello.SL");
+        File.WriteAllText(slPath, HelloSl);
+        var add = Path.Combine(_tempDir, addName);
+        File.WriteAllText(add, "X");
+        var (code, _, stderr) = RunSlangbuild(slPath, "-E", "msx2", "--emit", "romdisk", "--romdisk-add", add);
+        Assert.NotEqual(0, code);
+        Assert.Contains(addName.ToUpperInvariant(), stderr);
     }
 
     [Fact]
