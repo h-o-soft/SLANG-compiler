@@ -998,13 +998,14 @@ RET
 
 ; @name FWORK
 ; @resident shared
+; @calls LSXCALLS
 ; @works LSXFCBS:296,LSXFCB:2,LSXFMODE:2,LSXPATH:64,M2HANDLES:8,FSEEKTMP:4,FDOS2:1
 ; FCB の表 (8 × 37)・ハンドルの表 (0 = 開いていない)・名前の写し。WORK に置くので、始まりで 0 になる。
 ; FDOS2 は始まりに _DOSVER で決める (1 = MSX-DOS2・Nextor)
 ; @init_code
 LD B,0
 LD C,$6F
-CALL $0005
+CALL BDOS
 LD A,B
 CP 2
 SBC A,A

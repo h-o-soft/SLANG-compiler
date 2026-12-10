@@ -156,13 +156,14 @@ CALL SASC
 ; @name PRT
 ; @resident shared
 ; @param_count 1
+; @calls LSXCALLS
 PUSH HL
 PUSH DE
 PUSH BC
 PUSH IY
 LD E,A
 LD C,$06
-CALL $0005
+CALL BDOS
 POP IY
 POP BC
 POP DE

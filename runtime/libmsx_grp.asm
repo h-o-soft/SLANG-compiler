@@ -98,9 +98,23 @@ msxbios:
 
 ; @name MSX_VWRITE
 ; @resident shared
+; @calls MSXGRPBASE,MSXGRPWORK,MSXGRPSYS,MSXLDIRVM
+; @lib MSXLIB
+	; hl = source, de = dest, bc = count
+	; プログラムから見えるメモリを送る (env の土台の MSXLDIRVM。msx2・msxlsx では 0100H〜3FFFH のデータも送れる)。
+	; count = 0 は何もしない
+	jp	!MSXLDIRVM
+
+; @name MSX_VWRITE_BIOS
+; @resident shared
 ; @calls MSXGRPBASE,MSXGRPWORK,MSXGRPSYS
 ; @lib MSXLIB
 	; hl = source, de = dest, bc = count
+	; BIOS の LDIRVM をそのまま呼ぶ。0000H〜3FFFH は BIOS の ROM として読む (字の形 (CGTABL) などを写す)。
+	; 4000H より上はプログラムのメモリ。count = 0 は何もしない
+	ld	a,b
+	or	c
+	ret	z
 	ld	ix,LDIRVM
 	jp	msxbios
 

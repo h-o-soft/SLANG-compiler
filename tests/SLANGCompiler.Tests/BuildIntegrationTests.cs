@@ -316,10 +316,11 @@ public class BuildIntegrationTests : IDisposable
 
     [Theory]
     [InlineData("", true)]
-    [InlineData("ARRAY BYTE BIG[$9000];", false)]   // 4000H + 9000H を越える WORK は D000H を越える
+    [InlineData("ARRAY BYTE BIG[$9000];", true)]    // 0100H から置くので、36KB の配列も入る
+    [InlineData("ARRAY BYTE BIG[$CC00];", false)]   // 0100H + コード + CC00H は、スタックの分を除いた CE00H を越える
     public void Msx2_AreaCheck(string head, bool ok)
     {
-        // msx2 は、4000H へ写す実行部・WORK・スタック (512 バイト) が 4000H〜CFFFH に収まることを調べる
+        // msx2 は、プログラム・WORK・スタック (512 バイト) が 0100H〜CFFFH に収まることを調べる
         var slPath = Path.Combine(_tempDir, "area.SL");
         File.WriteAllText(slPath, head + "\nMAIN() BEGIN VAR X; X = 1; END;\n");
         var (code, stdout, stderr) = RunSlangbuild(slPath, "-E", "msx2");
@@ -328,7 +329,7 @@ public class BuildIntegrationTests : IDisposable
         else
         {
             Assert.NotEqual(0, code);
-            Assert.Contains("4000H-CFFFH", stderr);
+            Assert.Contains("0100H-CFFFH", stderr);
         }
     }
 

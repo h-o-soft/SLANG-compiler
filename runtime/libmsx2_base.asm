@@ -1,21 +1,31 @@
 ; SLANG Runtime Library: MSX の DOS (MSX-DOS1・MSX-DOS2・Nextor・LSX-Dodgers の MSX 版・似非DOS) の始まりと終わり
 ;
-; COM は 0100H から読まれるが、SLANGINIT の後ろ (実行部) は env の run_org (4000H) で動く形に組まれている。
-; SLANGINIT が実行部を 4000H へ写してから MAIN を呼ぶ。DOS の上で BIOS を CALSLT で呼ぶと、その間 0000H〜3FFFH が
-; BIOS に替わる (割り込みの H.TIMI から呼ばれるコードも同じ) ので、プログラムとデータ・WORK はすべて 4000H より上に置く。
+; プログラムは 0100H から動く。DOS の上で BIOS を CALSLT で呼ぶと、その間 0000H〜3FFFH が BIOS に替わる。
+; そのため、次の 2 つを、TPA の上端の 256 バイト (ページ 3。以下 P3) を使って扱う。
+; - 割り込み (H.TIMI) から呼ぶドライバ: P3 に写した入口 (M2TRAMPT) が、ページ 0〜2 をプログラムの RAM に戻してから呼ぶ。
+;   ランタイムが BDOS を呼んでいる間 (M2BDOS。DOS の中ではディスクの ROM・マッパーの区画が替わっている) は呼ばず、
+;   BDOS から戻ったところで 1 回呼ぶ。
+; - BIOS の LDIRVM に渡すメモリ (MSXLDIRVM): 0000H〜3FFFH の物は、P3 の受け渡しの場所に写してから渡す。
+; P3 の並び: +0 入口 (126 バイトまで)、+126 INDOS (BDOS の中の深さ)、+127 PEND (BDOS の中で割り込みが来た)、
+; +128 受け渡し (128 バイト)。スタック (512 バイト) は P3 の下で、全部ページ 3 に入れる。
 
 ; @name SLANGINIT
 ; @resident local
-; @calls sWORK,LSXCALLS,MSX2EXIT,MSX2ABORT
-; 写す前に、写し先・WORK・スタック (512 バイト) が TPA に収まるかを見る。WORK は実行部の後ろにあるので、
-; __WORKEND__ + 512 が BDOS の入口 ((0006H)。TPA の上端の次) 以下なら全部収まる。
-; 収まらなければ、何も写さず何も書かずに字を出して DOS に戻る
+; @calls sWORK,LSXCALLS,MSX2EXIT,MSX2ABORT,M2TRSETUP
+; 初めに、WORK・スタック (512 バイト)・P3 (256 バイト) が TPA に収まるか (__WORKEND__ + 768 ≤ (0006H)。
+; (0006H) は BDOS の入口で、TPA の上端の次) と、スタックの下の端がページ 3 にあるか ((0006H) - 768 ≥ C000H) を見る。
+; どちらかを越えれば、何も書かずに字を出して DOS に戻る
 LD HL,__WORKEND__
-LD DE,512
+LD DE,768
 ADD HL,DE
 JR C,.nomem
 EX DE,HL
 LD HL,($0006)
+OR A
+SBC HL,DE
+JR C,.nomem
+LD HL,($0006)
+LD DE,$C000+768
 OR A
 SBC HL,DE
 JR NC,.fit
@@ -27,15 +37,6 @@ JP 0
 .nomemmsg
 DB "Not enough memory",$0D,$0A,"$"
 .fit
-; 実行部 (SLANG_INIT_END から、SLANG_PROG_END - 4000H バイト) を 4000H へ後ろから写す。
-; 写し先の方が上なので、重なっても壊れない。長さは走るときに求める (名前 ± 定数の形だけを使う)
-LD HL,SLANG_PROG_END-$4000
-LD B,H
-LD C,L
-LD DE,SLANG_INIT_END-1
-ADD HL,DE
-LD DE,SLANG_PROG_END-1
-LDDR
 
 ; WORK ZERO CLEAR (長さは走るときに求める)
 LD HL,__WORKEND__-1
@@ -59,6 +60,14 @@ LD BC,5
 LDIR
 LD A,($FCAF)
 LD (SCRMODBK),A
+
+; P3 = (0006H) - 256。スタックは P3 の下 (SLANGINIT は DOS へ RET で戻らないので、SP を替えてよい)。
+; 入口を写し、スロットを書き込む
+LD HL,($0006)
+DEC H
+LD (M2TRAMP),HL
+LD SP,HL
+CALL M2TRSETUP
 
 ; MSX-DOS2 (_DOSVER の B が 2 以上) なら、中断のルーチンを登録する (Ctrl+C・ディスクの誤りの中止など)
 LD B,0
@@ -86,9 +95,372 @@ CALL MAIN
 JP MSX2EXIT
 
 
+; @name M2TRAMPT
+; @resident shared
+; @calls M2TRDEFS
+; 割り込み (H.TIMI) の入口の型。SLANGINIT が P3 に写し、M2TRSETUP・MSXTIMIHOOK が中の即値と番地を書き込む
+; (番地によらない形。書き込む所は M2TRPUT が走るときに求める。断片を先にまとめる使い方のため、2 つの名前の差の式と、
+; 名前を含む #IF を書かない。型の大きさ (126 バイトまで) は試験で見る)。
+; INDOS が 0 なら、A8H (と、拡張されていれば FFFFH) を始まりの値にしてドライバを呼び、元に戻す。
+; INDOS が 0 でなければ、ドライバを呼ばずに PEND を 1 にする。どちらも最後に元の H.TIMI (末尾の 5 バイト) へ続く。
+; A は VDP の状態で、元のフックに渡すので保つ。ドライバはレジスタを壊してよい (控えはスタックに置く)
+PUSH AF
+M2T_INDOSA:
+LD A,($0000)
+OR A
+JR NZ,M2T_INDOS
+IN A,($A8)
+PUSH AF
+M2T_A8:
+LD A,0
+OUT ($A8),A
+M2T_EXP:
+JR M2T_NOSUB
+LD A,($FFFF)
+CPL
+PUSH AF
+M2T_SUB:
+LD A,0
+LD ($FFFF),A
+M2T_DRV1:
+CALL M2T_NONE
+POP AF
+LD ($FFFF),A
+JR M2T_BACK
+M2T_INDOS:
+LD A,1
+M2T_PENDW:
+LD ($0000),A
+JR M2T_CHAIN
+M2T_NOSUB:
+M2T_DRV2:
+CALL M2T_NONE
+M2T_BACK:
+POP AF
+OUT ($A8),A
+M2T_CHAIN:
+POP AF
+M2T_OLD:
+RET
+RET
+RET
+RET
+RET
+M2TRAMPT_END:
+M2T_NONE:
+RET
+
+
+; @name M2TRDEFS
+; @resident shared
+; P3 の中の位置
+M2T_INDOSOFS EQU 126
+M2T_BUFOFS EQU 128
+M2T_BUFLEN EQU 128
+
+
+; @name M2TRPUT
+; @resident shared
+; @calls sWORK,M2TRAMPT,M2TRDEFS
+; HL = 型 (M2TRAMPT) の中の番地 → HL = P3 に写した入口の中の同じ所 (P3 + HL - M2TRAMPT)。A・BC・DE は保つ
+PUSH DE
+LD DE,M2TRAMPT
+OR A
+SBC HL,DE
+LD DE,(M2TRAMP)
+ADD HL,DE
+POP DE
+RET
+
+
+; @name M2TRSETUP
+; @resident shared
+; @calls sWORK,M2TRAMPT,M2TRPUT
+; 入口の型を P3 に写し、INDOS・PEND を 0 にして、次を書き込む。
+; - INDOS・PEND の番地
+; - 始まりの A8H (ページ 0〜3 がプログラムの RAM)
+; - ページ 3 の基本スロットが拡張されていれば、始まりの副スロット (FFFFH を反転) と、FFFFH の所を通る形 (JR の飛び先 0)。
+;   拡張されていなければ、入口は FFFFH に触らない
+; - ページ 0 の基本スロットがページ 3 と違い、かつ拡張されていれば、FFFFH でページ 0 の副スロットを直せないので
+;   M2TRBAD を立てる (MSXTIMIHOOK が止める)
+LD HL,M2TRAMPT_END
+LD DE,M2TRAMPT
+OR A
+SBC HL,DE
+LD B,H
+LD C,L
+LD HL,M2TRAMPT
+LD DE,(M2TRAMP)
+LDIR
+LD HL,(M2TRAMP)
+LD DE,M2T_INDOSOFS
+ADD HL,DE
+LD (HL),0
+INC HL
+LD (HL),0
+DEC HL
+EX DE,HL
+LD HL,M2T_INDOSA+1
+CALL M2TRPUT
+LD (HL),E
+INC HL
+LD (HL),D
+INC DE
+LD HL,M2T_PENDW+1
+CALL M2TRPUT
+LD (HL),E
+INC HL
+LD (HL),D
+IN A,($A8)
+LD HL,M2T_A8+1
+CALL M2TRPUT
+LD (HL),A
+; ページ 3 の基本スロットの拡張
+RLCA
+RLCA
+AND 3
+LD E,A
+LD D,0
+LD HL,$FCC1
+ADD HL,DE
+BIT 7,(HL)
+JR Z,.noexp
+LD HL,M2T_EXP+1
+CALL M2TRPUT
+LD (HL),0
+LD A,($FFFF)
+CPL
+LD HL,M2T_SUB+1
+CALL M2TRPUT
+LD (HL),A
+.noexp
+; ページ 0 の基本スロット (E はページ 3 の基本スロット)
+IN A,($A8)
+AND 3
+CP E
+RET Z
+LD E,A
+LD D,0
+LD HL,$FCC1
+ADD HL,DE
+BIT 7,(HL)
+RET Z
+LD A,1
+LD (M2TRBAD),A
+RET
+
+
+; @name M2BDOS
+; @resident shared
+; @calls sWORK,M2TRDEFS
+; ランタイムの BDOS の入口 (msx2 の LSXCALLS の BDOS)。INDOS を 1 増やして BDOS を呼び、戻ったら 1 減らす。
+; 0 に戻ったとき、BDOS の中で割り込みが来ていれば (PEND)、ドライバを 1 回呼ぶ (ページ 0〜2 はプログラムの RAM)。
+; BDOS の返した AF・BC・DE・HL・IX・IY・裏のレジスタは保つ。戻るときは EI。
+; msx2 のランタイムの CALL BDOS は、ここの BDOS: に来る (LSXCALLS は @calls でこの断片を持つ)
+BDOS:
+PUSH HL
+PUSH DE
+LD HL,(M2TRAMP)
+LD DE,M2T_INDOSOFS
+ADD HL,DE
+INC (HL)
+POP DE
+POP HL
+CALL $0005
+DI
+PUSH HL
+PUSH DE
+PUSH AF
+LD HL,(M2TRAMP)
+LD DE,M2T_INDOSOFS
+ADD HL,DE
+DEC (HL)
+JR NZ,.ret
+INC HL
+LD A,(HL)
+OR A
+JR Z,.ret
+LD (HL),0
+LD HL,(M2TRDRV)
+LD A,H
+OR L
+JR Z,.ret
+PUSH BC
+PUSH IX
+PUSH IY
+EX AF,AF'
+PUSH AF
+EX AF,AF'
+EXX
+PUSH BC
+PUSH DE
+PUSH HL
+EXX
+CALL .drv
+EXX
+POP HL
+POP DE
+POP BC
+EXX
+EX AF,AF'
+POP AF
+EX AF,AF'
+POP IY
+POP IX
+POP BC
+.ret
+POP AF
+POP DE
+POP HL
+EI
+RET
+.drv
+JP (HL)
+
+
+; @name MSXTIMIHOOK
+; @resident shared
+; @calls sWORK,M2TRPUT,MSX2EXIT,LSXCALLS
+; HL = ドライバ (RET で終わる)。H.TIMI から P3 の入口を通して呼ぶようにする。DI の中で呼ぶ。
+; 2 回目からは、ドライバの番地を書き換えるだけ (元の H.TIMI は 1 回目に控えた物のまま)
+LD A,(M2TRBAD)
+OR A
+JR NZ,.bad
+LD (M2TRDRV),HL
+EX DE,HL
+LD HL,M2T_DRV1+1
+CALL M2TRPUT
+LD (HL),E
+INC HL
+LD (HL),D
+LD HL,M2T_DRV2+1
+CALL M2TRPUT
+LD (HL),E
+INC HL
+LD (HL),D
+LD A,(M2TRHOOKED)
+OR A
+RET NZ
+INC A
+LD (M2TRHOOKED),A
+LD HL,M2T_OLD
+CALL M2TRPUT
+EX DE,HL
+LD HL,$FD9F
+LD BC,5
+LDIR
+LD A,$C3
+LD ($FD9F),A
+LD HL,(M2TRAMP)
+LD ($FDA0),HL
+RET
+.bad
+LD DE,.badmsg
+LD C,$09
+CALL BDOS
+JP MSX2EXIT
+.badmsg
+DB "Unsupported slot layout",$0D,$0A,"$"
+
+
+; @name MSXTIMIUNHOOK
+; @resident shared
+; @calls sWORK,M2TRPUT
+; MSXTIMIHOOK で差し込んでいれば、H.TIMI を元に戻す (DI の中で呼ぶ)。差し込んでいなければ何もしない
+LD A,(M2TRHOOKED)
+OR A
+RET Z
+XOR A
+LD (M2TRHOOKED),A
+LD H,A
+LD L,A
+LD (M2TRDRV),HL
+LD HL,M2T_OLD
+CALL M2TRPUT
+LD DE,$FD9F
+LD BC,5
+LDIR
+RET
+
+
+; @name MSXLDIRVM
+; @resident shared
+; @calls sWORK,M2TRDEFS
+; HL = 元、DE = VRAM、BC = 長さ。プログラムから見えるメモリを VRAM へ送る (BIOS の LDIRVM)。長さ 0 は何もしない。
+; 元が 4000H 以上ならそのまま LDIRVM に渡す (ページ 1〜3 は BIOS の間も見える)。4000H より下は、128 バイトずつ
+; P3 の受け渡しに写してから渡す。IX は壊す
+LD A,B
+OR C
+RET Z
+.loop
+LD A,H
+CP $40
+JR NC,.direct
+PUSH BC
+LD A,B
+OR A
+JR NZ,.n128
+LD A,C
+CP M2T_BUFLEN+1
+JR C,.nset
+.n128
+LD BC,M2T_BUFLEN
+.nset
+PUSH BC
+PUSH DE
+CALL .buf
+LDIR
+POP DE
+POP BC
+PUSH HL
+PUSH DE
+PUSH BC
+CALL .buf
+EX DE,HL
+POP BC
+POP DE
+PUSH DE
+PUSH BC
+CALL .ldirvm
+POP BC
+POP HL
+ADD HL,BC
+EX DE,HL
+POP HL
+EX (SP),HL
+OR A
+SBC HL,BC
+LD B,H
+LD C,L
+POP HL
+LD A,B
+OR C
+JR NZ,.loop
+RET
+.direct
+.ldirvm
+PUSH IY
+LD IX,$005C
+LD IY,($FCC0)
+CALL $001C
+POP IY
+EI
+RET
+.buf
+; DE = P3 の受け渡し
+PUSH HL
+LD HL,(M2TRAMP)
+LD DE,M2T_BUFOFS
+ADD HL,DE
+EX DE,HL
+POP HL
+RET
+
+
 ; @name LSXCALLS
 ; @resident shared
-BDOS EQU $0005
+; @calls M2BDOS
+; ランタイムの BDOS は M2BDOS を通す (BDOS: は M2BDOS の断片の頭。SLANGINIT の中の 3 つだけは $0005 を直に呼ぶ)
 PRNOUT EQU $05
 INPOUT EQU $06
 DIRIO EQU $06
@@ -181,7 +553,7 @@ PUSH	HL
 PUSH	IX
 PUSH	IY
 EXX
-CALL	$0005
+CALL	BDOS
 EXX
 POP	IY
 POP	IX
@@ -452,7 +824,7 @@ RET
 ; @name sGETL
 ; @resident shared
 ; @param_count 0
-; @calls sPRINT,sWORK,sFGETL,sKYBFC,MSX2EXIT
+; @calls sPRINT,sWORK,sFGETL,sKYBFC,MSX2EXIT,M2TRDEFS
 PUSH	BC
 PUSH	HL
 PUSH	DE
@@ -481,6 +853,12 @@ JR	.zgetnobrk
 .zgetlbrk
 LD	HL,(sSPBK)
 LD	SP,HL
+; BDOS から戻らずに来た (DOS が CTRL+C で 0000H へ飛んだ) ので、BDOS の中の深さ (INDOS) を 0 に戻す。
+; 戻さないと、割り込みのドライバが BDOS から戻るのを待ったままになる
+LD	HL,(M2TRAMP)
+LD	DE,M2T_INDOSOFS
+ADD	HL,DE
+LD	(HL),0
 LD	A,01BH
 LD	(sKBFADX),A	; ESC(break)
 ;----------------
@@ -875,7 +1253,7 @@ RET
 ; @name sWORK
 ; @resident shared
 ; @param_count 0
-; @works sXYADR:2,sKBFAD:128,sKBFAD0:1,sKBFAD1:1,sKBFADX:81,sPRBF:80,sSUBPS:2,sSUBBF:256,sSPBK:2,WBOOTBK:2,_CTCVEC:2,HTIMIBK:5,SCRMODBK:1
+; @works sXYADR:2,sKBFAD:128,sKBFAD0:1,sKBFAD1:1,sKBFADX:81,sPRBF:80,sSUBPS:2,sSUBBF:256,sSPBK:2,WBOOTBK:2,_CTCVEC:2,HTIMIBK:5,SCRMODBK:1,M2TRAMP:2,M2TRDRV:2,M2TRHOOKED:1,M2TRBAD:1
 sCRTCD: DB $6F
 
 

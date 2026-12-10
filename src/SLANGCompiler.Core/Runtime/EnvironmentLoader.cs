@@ -59,10 +59,6 @@ public class EnvironmentLoader
             config.StackSize = raw.StackSize!.Value;
         }
 
-        // 実行部の番地 (run_org)。SLANGINIT の後ろをこの番地で動く形に組む
-        if (!string.IsNullOrEmpty(raw.RunOrg))
-            config.RunOrg = ParseAddress(raw.RunOrg);
-
         // コードだけの上限 (code_end)。置き場の範囲 (area_*) と一緒に使う
         if (!string.IsNullOrEmpty(raw.CodeEnd))
         {
@@ -557,8 +553,6 @@ public class EnvironmentLoader
         [YamlMember(Alias = "stack_size")]
         public int? StackSize { get; set; }
 
-        [YamlMember(Alias = "run_org")]
-        public string? RunOrg { get; set; }
 
         [YamlMember(Alias = "code_end")]
         public string? CodeEnd { get; set; }

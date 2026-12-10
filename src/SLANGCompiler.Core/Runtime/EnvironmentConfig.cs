@@ -35,10 +35,6 @@ public class EnvironmentConfig
     public int? AreaStart { get; set; }
     public int? AreaEnd { get; set; }
     public int StackSize { get; set; }
-    /// <summary>実行部の番地 (env の run_org)。ある env だけ、SLANGINIT の後に `SLANG_INIT_END:` と `ORG run_org,…` を出し、
-    /// SLANGINIT より後ろ (実行部) を run_org で動く形に組む。COM には ORG のまま続けて書かれ、走るとき SLANGINIT が
-    /// 実行部を run_org へ写す (いまは msx2。DOS の上で BIOS を呼ぶと 0000H〜3FFFH が BIOS に替わるため 4000H)</summary>
-    public int? RunOrg { get; set; }
     /// <summary>コードだけの上限 (env の code_end。排他)。ある env だけ、置き場の検査でコード (__CODE__〜SLANG_PROG_END) を
     /// area_end でなくこの番地と比べる (いまは msxrom。ROM は 4000H〜BFFFH、WORK・スタックは C000H〜の RAM)</summary>
     public int? CodeEnd { get; set; }
