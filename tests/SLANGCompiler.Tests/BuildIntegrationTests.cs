@@ -276,6 +276,59 @@ public class BuildIntegrationTests : IDisposable
     }
 
     [Theory]
+    [InlineData("", true, null)]
+    [InlineData("ORG $BF00;", true, null)]                      // ROM の終わり (BFFFH) の手前で収まる
+    [InlineData("ORG $BFF8;", false, "Code does not fit")]     // ROM (4000H〜BFFFH) を越える
+    [InlineData("WORK $F000;", false, "Areas overlap or leave C000H-F37FH")]   // WORK がスタックの範囲 (F180H〜) に入る
+    [InlineData("WORK $8000;", false, "Areas overlap or leave C000H-F37FH")]   // WORK が ROM の中 (RAM は C000H から)
+    public void MsxRom_AreaCheck(string head, bool ok, string? message)
+    {
+        // msxrom は、コード (ROM) が 4000H〜BFFFH (code_end)、WORK・スタックが C000H〜F37FH に収まることを調べる
+        var slPath = Path.Combine(_tempDir, "area.SL");
+        File.WriteAllText(slPath, head + "\nARRAY BYTE B[$100];\nMAIN() BEGIN VAR X; X = 1; B[0] = X; END;\n");
+        var (code, stdout, stderr) = RunSlangbuild(slPath, "-E", "msxrom");
+        if (ok)
+            Assert.True(code == 0, $"build failed. stdout: {stdout} stderr: {stderr}");
+        else
+        {
+            Assert.NotEqual(0, code);
+            Assert.Contains(message!, stderr);
+        }
+    }
+
+    [Theory]
+    [InlineData("msx2")]
+    [InlineData("msxlsx")]
+    [InlineData("msxrom")]
+    public void Msx_StackTopConst_IsAnError(string env)
+    {
+        // msx2・msxlsx・msxrom のスタックは DOS・BIOS が用意したまま (stack_top は検査のためだけ)。動かせないので CONST __STACKTOP はエラー
+        var slPath = Path.Combine(_tempDir, "stk.SL");
+        File.WriteAllText(slPath, "CONST __STACKTOP = $E000;\nMAIN() BEGIN VAR X; X = 1; END;\n");
+        var (code, _, stderr) = RunSlangbuild(slPath, "-E", env);
+        Assert.NotEqual(0, code);
+        Assert.Contains("CONST __STACKTOP is not supported", stderr);
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("ARRAY BYTE BIG[$9000];", false)]   // 4000H + 9000H を越える WORK は D000H を越える
+    public void Msx2_AreaCheck(string head, bool ok)
+    {
+        // msx2 は、4000H へ写す実行部・WORK・スタック (512 バイト) が 4000H〜CFFFH に収まることを調べる
+        var slPath = Path.Combine(_tempDir, "area.SL");
+        File.WriteAllText(slPath, head + "\nMAIN() BEGIN VAR X; X = 1; END;\n");
+        var (code, stdout, stderr) = RunSlangbuild(slPath, "-E", "msx2");
+        if (ok)
+            Assert.True(code == 0, $"build failed. stdout: {stdout} stderr: {stderr}");
+        else
+        {
+            Assert.NotEqual(0, code);
+            Assert.Contains("4000H-CFFFH", stderr);
+        }
+    }
+
+    [Theory]
     [InlineData("", 0xD200)]
     [InlineData("WORK $D050;", 0xD260)]     // 表の下 8 ビットが 0 でない置き方
     public void Zxn_NoRom_Im2TableAligned(string head, int table)

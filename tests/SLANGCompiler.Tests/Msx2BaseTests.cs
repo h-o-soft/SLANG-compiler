@@ -377,6 +377,8 @@ public class Msx2BaseTests : IDisposable
     [InlineData("msxrom", "MSX_SCREEN(2)")]
     [InlineData("msxrom", "SPDRV_INITIALIZE()")]
     [InlineData("msxrom", "SCREEN(1,2)")]
+    [InlineData("msxrom", "INKEY(0)")]
+    [InlineData("msxrom", "INPUT()")]
     public void OneFunctionAlone_Assembles(string env, string call)
     {
         Build(env, "ONE", $"VAR R;\nMAIN()\nBEGIN\n  R = {call};\nEND;\n");
@@ -487,6 +489,13 @@ public class Msx2BaseTests : IDisposable
         // 始まりの部分には、大域の変数への書き込みが無い
         Assert.DoesNotMatch(new Regex(@"LD\s+\(_V_G\d+\)"), asm[..split]);
         Assert.Contains("#ERROR", asm[..asm.IndexOf("ORG\t$4000", StringComparison.Ordinal)]);
+    }
+
+    /// <summary>msxrom で、1 行入力の関数を使うプログラムが組める (前は INKEY などが無くアセンブルで止まった)</summary>
+    [SkippableFact]
+    public void MsxRom_LineInput_Assembles()
+    {
+        Build("msxrom", "LINE", "ARRAY BYTE S[80];\nVAR R;\nMAIN()\nBEGIN\n  R = GETL(S);\n  R = GETLIN(S, 10);\n  R = LINPUT(S, 10);\n  R = INPUT();\n  R = INKEY(1);\nEND;\n");
     }
 
     /// <summary>PSG を BIOS でなくポートに直に書く (DOS の上ではページ 0 が BIOS でない)</summary>
