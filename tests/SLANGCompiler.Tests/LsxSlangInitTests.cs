@@ -58,7 +58,8 @@ END;
         }
 
         var lines = File.ReadAllLines(asmPath).Select(l => l.Trim()).ToList();
-        var clear = lines.FindIndex(l => l == "LD BC,__WORKEND__-__WORK__-1");
+        // msx2 は長さを走るときに求める (LD HL,__WORKEND__-1 から)
+        var clear = lines.FindIndex(l => l == "LD BC,__WORKEND__-__WORK__-1" || l == "LD HL,__WORKEND__-1");
         Assert.True(clear >= 0, "WORK を 0 にする所が無い");
         var ldir = lines.FindIndex(clear, l => l == "LDIR");
         Assert.True(ldir > clear, "WORK を 0 にする LDIR が無い");

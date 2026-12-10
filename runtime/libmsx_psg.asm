@@ -9,8 +9,6 @@ WRTVRM:       EQU $004D	; BIOS WRTVRM
 FILVRM:       EQU	$0056	; BIOS VRAM指定領域同一データ転送
 LDIRVM:       EQU	$005C	; BIOS VRAMブロック転送
 CHGMOD:       EQU $005F   ; BIOS スクリーンモード変更
-GICINI:	      EQU $0090	; PSGの初期化アドレス
-WRTPSG:	      EQU $0093   ; PSGレジスタへのデータ書込アドレス
 ERAFNC:       EQU $00CC   ; BIOS ファンクションキー非表示
 GTSTCK:       EQU $00D5   ; BIOS ジョイスティックの状態取得
 GTTRIG:       EQU $00D8   ; BIOS トリガボタンの状態取得
@@ -29,7 +27,7 @@ H_TIMI:       EQU $FD9F   ; 垂直帰線割り込みフック
 
 ; @name PSG_INIT
 ; @resident shared
-; @calls PSG_BASE
+; @calls PSG_BASE,PSG_PROC
 ; @lib PSGLIB
 ; ====================================================================================================
 ; DRIVER INITIALIZE
@@ -43,7 +41,18 @@ SOUNDDRV_INIT:
     PUSH IX
     PUSH IY
 
-	CALL GICINI		                ; GICINI	PSGの初期化
+    ; ■PSGの初期化 (BIOS の GICINI の代わり。DOS の上ではページ 0 が BIOS でないので、ポートに直に書く)
+    ;   レジスタ 0〜13 を 0 に、ただし 7 (ミキサー) は B8H (ポート B 出力・ポート A 入力、ノイズ止め、トーン許可)
+    LD A,13
+SOUNDDRV_INIT_1:
+    LD E,0
+    CP 7
+    JR NZ,SOUNDDRV_INIT_1B
+    LD E,$B8
+SOUNDDRV_INIT_1B:
+    CALL WRTPSG
+    SUB 1
+    JR NC,SOUNDDRV_INIT_1
 
     ; ■H.TIMIバックアップ
     LD HL,H_TIMI                    ; 転送元
@@ -139,7 +148,7 @@ SOUNDDRV_INITWK_L1:
 
 ; @name PSG_PLAY
 ; @resident shared
-; @calls PSG_BASE
+; @calls PSG_BASE,PSG_PROC,PSG_INIT
 ; @lib PSGLIB
 ; ====================================================================================================
 ; BGM PLAY
@@ -186,7 +195,7 @@ SOUNDDRV_BGMPLAY:
 
 ; @name PSG_SFX
 ; @resident shared
-; @calls PSG_BASE
+; @calls PSG_BASE,PSG_PROC,PSG_INIT
 ; @lib PSGLIB
 ; ====================================================================================================
 ; SFX PLAY
@@ -246,7 +255,7 @@ SOUNDDRV_SFXPLAY_EXIT:
 
 ; @name PSG_STOP
 ; @resident shared
-; @calls PSG_BASE
+; @calls PSG_BASE,PSG_PROC
 ; @lib PSGLIB
 ; ====================================================================================================
 ; PLAY STOP
@@ -304,7 +313,7 @@ SOUNDDRV_STOP_L2:
 
 ; @name PSG_PAUSE
 ; @resident shared
-; @calls PSG_BASE
+; @calls PSG_BASE,PSG_PROC,PSG_RESUME
 ; @lib PSGLIB
 ; ====================================================================================================
 ; PLAY PAUSE
@@ -338,7 +347,7 @@ SOUNDDRV_PAUSE_EXIT:
 
 ; @name PSG_RESUME
 ; @resident shared
-; @calls PSG_BASE
+; @calls PSG_BASE,PSG_PROC
 ; @lib PSGLIB
 ; ====================================================================================================
 ; PLAY RESUME
@@ -388,6 +397,19 @@ SOUNDDRV_RESUME_EXIT:
 ; @calls PSG_BASE
 ; @lib PSGLIB
 ; @works SOUNDDRV_H_TIMI_BACKUP:5,SOUNDDRV_STATE:1,SOUNDDRV_WK_MIXING_TONE:1,SOUNDDRV_WK_MIXING_NOISE:1,SOUNDDRV_BGMWK:48,SOUNDDRV_DUMMYWK:16,SOUNDDRV_SFXWK:48
+    RET
+
+; ----------------------------------------------------------------------------------------------------
+; PSG のレジスタ A に E を書く (BIOS の WRTPSG と同じ形。レジスタは変えない)。
+; BIOS を通さずポート A0H・A1H に直に書くので、DOS の上 (ページ 0 が RAM) でも ROM でも同じに動く。
+; 割り込みの外から呼ぶときは DI の中で呼ぶ (レジスタを選んだ直後に割り込みが別のレジスタを選ぶと、値が違う所に入る)
+; ----------------------------------------------------------------------------------------------------
+WRTPSG:
+    OUT ($A0),A
+    PUSH AF
+    LD A,E
+    OUT ($A1),A
+    POP AF
     RET
 
 ; ====================================================================================================
@@ -900,7 +922,7 @@ SOUNDDRV_TONETBL:
 
 ; @name PSG_END
 ; @resident shared
-; @calls PSG_BASE,PSG_STOP
+; @calls PSG_BASE,PSG_PROC,PSG_STOP
 ; @lib PSGLIB
     DI
 

@@ -40,6 +40,7 @@ VDP_STATUS EQU $99
 
 ; @name MSX_CALLBIOS
 ; @resident shared
+; @calls MSXGRPSYS
 ; @lib MSXLIB
 	push hl
 	pop ix
@@ -47,6 +48,7 @@ VDP_STATUS EQU $99
 
 ; @name MSX_SCREEN
 ; @resident shared
+; @calls MSXGRPSYS
 ; @lib MSXLIB
 	ld	a,l
 	ld	hl, 005Fh	; CHGMOD
@@ -61,7 +63,7 @@ VDP_STATUS EQU $99
 msxbios:
 	push iy
 	ld	iy,($FCC0)
-	call	CALSLT
+	call	$001C		; CALSLT
 	pop iy
 	ei
 	ret
@@ -241,9 +243,72 @@ POSIT   EQU $00C6
 GTSTCK  EQU $00D5
 
 
+; @name sSCRN
+; @resident shared
+; @calls MSXGRPSYS
+; 画面の字を読む (SCREEN(x,y) の下回り)。L = 桁、H = 行 (LOCATE と同じ 0 から)。A に字。
+; SCREEN 0 (40 桁・80 桁) と SCREEN 1 のときだけ読む。ほかのモードでは 0。VRAM は BIOS の RDVRM で読む (CALSLT 越し)。
+; BIOS は字の並び (LINLEN 桁) を画面の真ん中に寄せるので、左に (本当の桁数 + 1 - LINLEN) / 2 桁の空きがある
+PUSH IX
+PUSH BC
+PUSH DE
+PUSH HL
+LD A,($FCAF)            ; SCRMOD
+OR A
+JR Z,.scr0
+DEC A
+JR NZ,.none
+LD DE,($F3BD)           ; T32NAM
+LD B,32
+JR .calc
+.scr0
+LD DE,($F3B3)           ; TXTNAM
+LD A,($F3AE)            ; LINL40
+LD B,40
+CP 41
+JR C,.calc
+LD B,80
+.calc
+LD A,B
+INC A
+LD C,A
+LD A,($F3B0)            ; LINLEN
+LD H,A
+LD A,C
+SUB H
+SRL A                   ; 左の空き
+POP HL
+PUSH HL                 ; L = 桁、H = 行
+ADD A,L
+LD L,A
+LD A,H                  ; 行
+LD H,0                  ; HL = 左の空き + 桁
+ADD HL,DE
+LD E,B
+LD D,0                  ; DE = 1 行の字の数
+.mul
+OR A
+JR Z,.read
+ADD HL,DE
+DEC A
+JR .mul
+.read
+LD IX,$004A             ; RDVRM
+CALL MSXLIB.msxbios
+JR .done
+.none
+XOR A
+.done
+POP HL
+POP DE
+POP BC
+POP IX
+RET
+
+
 ; @name STICK2
 ; @resident shared
-; @calls MSXCALLS
+; @calls MSXCALLS,MSXGRPSYS
 LD A,L
 LD IX,GTSTCK
 CALL MSXLIB.msxbios

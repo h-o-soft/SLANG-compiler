@@ -141,11 +141,17 @@ S-OSをMZ-2500上で動作させるための環境です。`sos` 環境をベー
 
 D88 イメージ作成は X1 用 SOSPROG.D88 (= sos / sosx1 と同じ template) を流用します。MZ-2500 実機 (またはエミュレータ) では、このディスクを B ドライブに挿入し、別途 X1 用の SOSPROG ディスクから呼び出して実行する運用を想定しています。
 
-## msx2 ( MSX / MSX2 )
+## msx2 ( MSX / MSX2 / MSX2+ / turbo R の DOS )
 
-LSX-Dodgers環境をベースとし、ファイル関連のみMSX-DOS2に対応させた環境です。
+MSX の DOS (MSX-DOS2・Nextor など) の上で動く COM を作る環境です。グラフィック (`libmsx_grp`)・PSG (`libmsx_psg`)・スプライト (`libmsx_spdrv`) が使えます。ファイルの関数は MSX-DOS2 のハンドルを使うので、フォルダの中のファイルも開けます (`"SUB\\DATA.TXT"`)。
 
-lsx環境でもMSX-DOS2であればファイル入出力ライブラリが使えますが、FCBを用いているためにMSX-DOS2ではカレントディレクトリにしか対応していないので、サブディレクトリを使う場合はこちらを使用してください。
+- **実行部は 4000H で動きます。** COM は 0100H から読まれ、始まりで実行部を 4000H へ写してから MAIN を呼びます。DOS の上で BIOS を呼ぶと、その間 0000H〜3FFFH が BIOS に替わる (割り込みから呼ばれる PSG のドライバも同じ) ためです。`CONST ASM MSXROMADR` は要りません。
+- **置ける大きさ:** 実行部・変数 (WORK)・スタック (512 バイト) が、4000H から TPA の上端 (Nextor で D905H) までに入る大きさ (約 38KB) です。slangbuild は D000H までに収まるかを調べます。走るときも、写す前に TPA に収まるかを調べ、収まらなければ `Not enough memory` を出して DOS に戻ります (何も写さず、何も書かない)。
+- **終わるときに戻す物:** MAIN から戻る・`STOP`・ウォームブート (0000H)・MSX-DOS2 の中断 (ディスクの誤りの中止・CTRL+STOP など) のどれで終わっても、割り込みの差し込み口 (H.TIMI)・PSG の音量・画面のモード (始まりと違うときだけ) を戻してから DOS に戻ります。`PSG_END` を呼ばずに終わっても、次のプログラムが落ちません。
+  - 確かめた DOS: Nextor (openMSX、MSX-DOS2 の中断の道とウォームブート)・似非DOS (openMSX、ウォームブート)。
+  - 字の出し入れ (PRINT・INKEY など) は BDOS の直の入出力を使うので、Ctrl+C では止まりません (1 行入力の間の Ctrl+C は ESC として返ります)。
+- **`SCREEN(x,y)`** は VRAM を読みます (SCREEN 0・1 のとき。ほかのモードでは 0)。
+- `#MODULE` (オーバーレイ) は、モジュールの番地を 4000H〜 の本体と重ならないように決めてください。
 
 ## msxrom ( MSX )
 
@@ -280,6 +286,7 @@ SLANG Compilerはランタイムライブラリとして、`runtime/` フォル�
 * libsoroban.asm — 実数演算ライブラリSOROBAN
 
 ## MSX関連ライブラリ
+* libmsx2_base.asm — MSX の DOS 用 (msx2。実行部を 4000H へ写す・終わるときに戻す)
 * libmsxlsx_base.asm — MSX + LSX-Dodgers用
 * libmsxrom_base.asm — MSX ROMカートリッジ用
 * libmsxrom_print.asm — MSX ROM環境用文字表示

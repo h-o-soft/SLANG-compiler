@@ -370,8 +370,9 @@ public class CodeGenerator
         {
             _e.Instruction("ORG", $"${_module.OrgAddress.Value:X4}");
         }
-        // コードの始まり (slangbuild の置き場の検査が使う。終わりは SLANG_PROG_END)。env に置き場の範囲のあるときだけ
-        if (_envConfig?.AreaEnd != null)
+        // コードの始まり (slangbuild の置き場の検査が使う。終わりは SLANG_PROG_END)。env に置き場の範囲のあるときだけ。
+        // run_org のある env では、実行部の頭 (SLANGINIT の後ろの ORG の所) に置く
+        if (_envConfig?.AreaEnd != null && _envConfig.RunOrg == null)
             _e.Label("__CODE__");
 
         if (_envConfig != null)
@@ -411,12 +412,21 @@ public class CodeGenerator
                         && tokens[0].Equals("CALL", StringComparison.OrdinalIgnoreCase)
                         && tokens[1].Equals("MAIN", StringComparison.OrdinalIgnoreCase))
                     {
-                        EmitGlobalInit();
+                        // run_org のある env では、写す前の所 (始まりの部分) を小さく保つため、
+                        // 大域の変数の初期化は実行部に置いて呼ぶ (EmitRunOrgSplit の後ろ)
+                        if (_envConfig?.RunOrg != null)
+                        {
+                            if (_module.GlobalData.Count > 0)
+                                _e.Instruction("CALL", "__GLOBALINIT");
+                        }
+                        else
+                            EmitGlobalInit();
                     }
                     if (!string.IsNullOrWhiteSpace(line))
                         _e.Raw(line);
                 }
             }
+            EmitRunOrgSplit();
         }
         else
         {
@@ -833,6 +843,33 @@ public class CodeGenerator
         }
         if (byteRun.Count > 0)
             _e.Raw($"\tDB\t{string.Join(",", byteRun.Select(b => $"${b:X2}"))}");
+    }
+
+    /// <summary>
+    /// env に run_org があれば、SLANGINIT の後ろを run_org で動く形にする。`SLANG_INIT_END` は SLANGINIT の終わり
+    /// (COM の中の実行部の頭)。ORG の 2 つ目はファイルの中の位置で、実行部は SLANGINIT のすぐ後ろに続けて書かれる。
+    /// 走るとき SLANGINIT が、SLANG_INIT_END〜 を run_org〜SLANG_PROG_END へ写す
+    /// </summary>
+    private void EmitRunOrgSplit()
+    {
+        if (_envConfig?.RunOrg is not int runOrg)
+            return;
+        var org = _module.OrgAddress ?? _envConfig.DefaultOrg;
+        _e.Label("SLANG_INIT_END");
+        // 始まりの部分が写し先 (run_org〜) に重なると、写すときにまだ動かしていない所を壊す。アセンブルで止める
+        _e.Raw($"#IF SLANG_INIT_END > ${runOrg:X4}");
+        _e.Raw($"#ERROR \"the start of the program (SLANG_INIT_END) runs past ${runOrg:X4}\"");
+        _e.Raw("#ENDIF");
+        _e.Instruction("ORG", $"${runOrg:X4},SLANG_INIT_END-${org:X4}");
+        if (_envConfig.AreaEnd != null)
+            _e.Label("__CODE__");
+        // 大域の変数の初期化 (SLANGINIT が写した後、MAIN の前に呼ぶ)
+        if (_module.GlobalData.Count > 0)
+        {
+            _e.Label("__GLOBALINIT");
+            EmitGlobalInit();
+            _e.Instruction("RET");
+        }
     }
 
     /// <summary><<CALLINITIALIZER>>の置換コードを生成</summary>
