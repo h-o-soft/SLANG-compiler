@@ -347,3 +347,28 @@ DB 08H
 DB 09H
 
 
+; @name STRIG
+; @resident shared
+; @param_count 1
+; @calls MSXCALLS,MSXGRPSYS
+; STRIG(n): トリガーのボタンが押されていれば 1、いなければ 0 (PC-8001 の env の STRIG と同じ値)。
+; n = 0 スペースキー、1 ジョイスティック 1 のボタン A、2 ジョイスティック 2 のボタン A、3 ジョイスティック 1 の
+; ボタン B、4 ジョイスティック 2 のボタン B (BIOS の GTTRIG、00D8H)。n が 0〜4 の外なら BIOS を呼ばずに 0
+LD A,H
+OR A
+JR NZ,.no
+LD A,L
+CP 5
+JR NC,.no
+LD IX,$00D8             ; GTTRIG
+CALL MSXLIB.msxbios
+LD HL,0
+OR A
+RET Z
+INC L
+RET
+.no
+LD HL,0
+RET
+
+
