@@ -148,3 +148,7 @@ RET
 sCRTCD: DB $6F
 
 
+; @name VDPEXITHOOK
+; @resident shared
+; 終わるときの VDP の戻しをつなぐ所 (msx2 の物と同じ名前)。ROM は DOS に戻らないので何もしない
+RET

@@ -25,7 +25,7 @@ public class Msx2TrampolineTests
     private static readonly Lazy<Dictionary<string, int>> RomSym = new(() => Assemble("libmsxrom_base.asm", out RomBin, RomSource));
     private static byte[] RomBin = Array.Empty<byte>();
 
-    private static string Fragment(string file, string name)
+    internal static string Fragment(string file, string name)
     {
         var text = File.ReadAllText(Path.Combine(TestTools.RepoRoot(), "runtime", file));
         var parts = Regex.Split(text, @"^; @name (\w+)\r?\n", RegexOptions.Multiline);
@@ -45,7 +45,7 @@ public class Msx2TrampolineTests
         + string.Concat(new[] { "MSXTIMIHOOK", "MSXTIMIUNHOOK", "MSXLDIRVM" }.Select(n => Fragment("libmsxrom_base.asm", n)))
         + "TIMISTUB: DS 10\nTIMIHOOKED: DB 0\n";
 
-    private static Dictionary<string, int> Assemble(string name, out byte[] bin, Func<string> source)
+    internal static Dictionary<string, int> Assemble(string name, out byte[] bin, Func<string> source)
     {
         var repo = TestTools.RepoRoot();
         var asmTool = Path.Combine(repo, "tools", OperatingSystem.IsWindows() ? "AILZ80ASM.exe" : "AILZ80ASM");
@@ -365,6 +365,7 @@ public class Msx2TrampolineTests
     [InlineData("libmsx2_base.asm")]
     [InlineData("libmsxrom_base.asm")]
     [InlineData("libmsx_psg.asm")]
+    [InlineData("libmsx_vdp.asm")]
     public void Runtime_UsesPrePackableForms(string file)
     {
         var text = File.ReadAllText(Path.Combine(TestTools.RepoRoot(), "runtime", file));
