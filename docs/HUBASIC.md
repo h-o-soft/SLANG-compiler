@@ -166,7 +166,8 @@ const c = JSON.parse(slang.Compile('/work/PROG.SL', JSON.stringify({ env: 'x1', 
 // c = { ok, asm, overlays: [{ name, asm }], modules: [行] | null, inc | null, c | null, log: [行] }
 // asm は slangc の出力と同じ ASM (アセンブルは呼び出す側で行う)。log は slangc の stderr と同じ行 (; Environment:・; Output: の行は含まない)。
 // overlays・modules・inc は #MODULE がある場合、c は OscarC の env の場合に入る。オプションの誤りは { ok: false, error }。
-// ファイルを読めないなどの理由で止まった場合も、例外ではなく、ok: false と、log の最後の "slangc: error: …" の行で返す
+// 止まった場合も例外は投げず、ok: false と log で返す。入力のファイルが無い場合、log の最後の行は "Error: File not found: …"。
+// 読めないファイルなど、内部で例外が起きた場合は "slangc: error: …" の行になる
 
 // 3. Hu-BASIC と同じ形式のディスク (slangbuild --emit disk -E x1native_hufs と同じ。ビルドした bin と、追加するファイルを渡す)
 slang.PutFile('/work/GREET.TXT', textBytes);
