@@ -142,7 +142,8 @@ VAR ADDCNT;
         IF (ADDCNT > 4)
             SP_IDX = SP_IDX + 2 - (ADDCNT AND 1); // OR (SP_LAST_FIXED_SPRITE AND 1);
 
-        IF (SP_IDX >= SP_LAST_SPRITE)
+        // 数が減ったとき・進む数が数より大きいときも、 0〜SP_LAST_SPRITE - 1 に収める
+        WHILE (SP_IDX >= SP_LAST_SPRITE)
             SP_IDX = SP_IDX - SP_LAST_SPRITE;
     }
     ELSE
