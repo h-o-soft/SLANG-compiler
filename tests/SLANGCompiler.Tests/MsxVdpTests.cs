@@ -16,6 +16,7 @@ public class MsxVdpTests
     {
         "VDPWORK", "VDPBASE", "VDPRESTORE", "VDP_LOGOP", "VDP_WAIT", "VDP_PALETTE", "VDP_PALINIT", "VDP_DISPPAGE",
         "VDP_VSCROLL", "VDP_HSCROLL", "VDP_CLS", "VDP_PSET", "VDP_POINT", "VDP_BFILL",
+        "VDPDRAW2", "VDP_LINE", "VDP_BOX", "VDP_COPY", "VDP_PUT",
     };
 
     private static readonly Lazy<Dictionary<string, int>> Sym = new(() => Msx2TrampolineTests.Assemble("libmsx_vdp.asm", out Bin, Source));
@@ -25,7 +26,10 @@ public class MsxVdpTests
         " ORG $0100\n"
         + string.Concat(Pieces.Select(n => Msx2TrampolineTests.Fragment("libmsx_vdp.asm", n)))
         + "VDPEXITHOOK:\n LD (M2EXITVDP),HL\n RET\nM2EXITVDP: DW 0\n"
-        + "VDPVER: DB 0\nVDPLOP: DB 0\nVDPIFF: DB 0\nVDPCMDB: DS 15\nVDPYMAX: DW 0\nVDPARG: DS 8\n";
+        + "VDPVER: DB 0\nVDPLOP: DB 0\nVDPIFF: DB 0\nVDPCMDB: DS 15\nVDPYMAX: DW 0\nVDPARG: DS 8\n"
+        + "VDPARG2: DS 12\nVDPI0: DW 0\nVDPI1: DW 0\nVDPLIM: DW 0\n"
+        + "VDPLNX: DW 0\nVDPLNY: DW 0\nVDPLARG: DB 0\nVDPLX: DW 0\nVDPLY: DW 0\nVDPLE: DW 0\nVDPLN: DW 0\n"
+        + "VDPBOX: DS 8\nVDPPTR: DW 0\nVDPROWS: DW 0\nVDPRB: DW 0\nVDPSTRIDE: DW 0\nVDPXSKIP: DW 0\n";
 
     private const int SubSlot = 0x87;   // EXBRSA (FAF8H) のまね
 
@@ -42,11 +46,17 @@ public class MsxVdpTests
         public int Polls;           // S#2 を読んだ数
         public int S7;
         public int PortBytes;
+        public int Ppb = 1;          // HMMC の 1 バイトのドット (SCREEN 5 は 2)
+        public int TrDelay;          // HMMC の次のバイトの前に、TR = 0 を返す回数
+        public readonly List<int> Stream = new();   // HMMC で R#44 に送られたバイト (初めのバイトは除く)
+        private int _hmmcLeft;
+        private bool _trReady;
         private int? _latch;
         private int? _palFirst;
         public required Func<bool> Iff { get; init; }
 
         public bool LatchOpen => _latch != null;
+        public int HmmcLeft => _hmmcLeft;
 
         public void Out(int port, int v)
         {
@@ -79,10 +89,24 @@ public class MsxVdpTests
             R[n] = v;
             Writes.Add((n, v));
             if (n == 16) _palFirst = null;
+            if (n == 44 && _hmmcLeft > 0)
+            {
+                if (!_trReady) Bad.Add("TR を見ずに R#44 に書いた");
+                _trReady = false;
+                Stream.Add(v);
+                _hmmcLeft--;
+            }
             if (n == 46)
             {
                 Commands.Add(R[32..47].ToArray());
-                if (v >> 4 != 0) Busy = BusyPerCommand;
+                if (v >> 4 == 0xF)
+                {
+                    var nx = R[40] | R[41] << 8;
+                    var ny = R[42] | R[43] << 8;
+                    _hmmcLeft = nx / Ppb * ny - 1;
+                    _trReady = false;
+                }
+                else if (v >> 4 != 0) Busy = BusyPerCommand;
             }
         }
 
@@ -96,6 +120,12 @@ public class MsxVdpTests
             {
                 case 2:
                     Polls++;
+                    if (_hmmcLeft > 0)
+                    {
+                        if (TrDelay > 0) { TrDelay--; return 0x01; }
+                        _trReady = true;
+                        return 0x81;
+                    }
                     if (Busy > 0) { Busy--; return 0x01; }
                     return 0x00;
                 case 7:
@@ -505,6 +535,244 @@ public class MsxVdpTests
         AssertCmd(cmd, ("DX", dx), ("DY", dy), ("NX", nx), ("NY", ny), ("CLR", scr == 8 ? 0x1E : 0x0E), ("ARG", 0), ("CMD", 0x83));
     }
 
+    // --- 線 (9-2) ---
+
+    [SkippableTheory]
+    [InlineData(10, 10, 20, 13, 10, 3, 0)]
+    [InlineData(20, 13, 10, 10, 10, 3, 12)]     // 左上へ
+    [InlineData(10, 10, 13, 30, 20, 3, 1)]      // y が長い
+    [InlineData(10, 30, 13, 10, 20, 3, 9)]
+    [InlineData(10, 10, 10, 10, 0, 0, 0)]       // 1 点
+    [InlineData(5, 5, 5, 50, 45, 0, 1)]         // 縦
+    [InlineData(50, 5, 5, 5, 45, 0, 4)]         // 横 (左へ)
+    [InlineData(0, 0, 7, 7, 7, 7, 0)]           // 同じ長さは x が長い扱い
+    [InlineData(255, 1023, 0, 0, 1023, 255, 13)]
+    public void Line_InRange_UsesLineCommand(int x1, int y1, int x2, int y2, int nx, int ny, int arg)
+    {
+        var r = new Rig(1, 5);
+        r.Run("VDP_LOGOP", true, 2);
+        r.Run("VDP_LINE", true, x1, y1, x2, y2, 0x17);
+        var cmd = Assert.Single(r.V.Commands);
+        AssertCmd(cmd, ("DX", x1), ("DY", y1), ("NX", nx), ("NY", ny), ("CLR", 7), ("ARG", arg), ("CMD", 0x72));
+    }
+
+    /// <summary>はみ出す線は、VDP の LINE と同じ歩み方でたどり、範囲の中の点だけを PSET で描く</summary>
+    [SkippableTheory]
+    [InlineData(-5, 0, 5, 0)]
+    [InlineData(-3, -7, 20, 9)]
+    [InlineData(250, 1000, 262, 1030)]
+    [InlineData(10, 20, -30, -5)]
+    [InlineData(-100, -100, 400, 1200)]
+    public void Line_Clipped_PlotsTheSamePointsAsTheVdp(int x1, int y1, int x2, int y2)
+    {
+        var r = new Rig(1, 5);
+        r.Run("VDP_LINE", true, x1, y1, x2, y2, 3);
+        var expect = VdpLinePoints(x1, y1, x2, y2).Where(p => p.X is >= 0 and <= 255 && p.Y is >= 0 and <= 1023).ToList();
+        Assert.All(r.V.Commands, c => Assert.Equal(0x50, Fields(c)["CMD"]));
+        Assert.Equal(expect, r.V.Commands.Select(c => (Fields(c)["DX"], Fields(c)["DY"])).ToList());
+    }
+
+    /// <summary>VDP の LINE の点 (openMSX で確かめた歩み方: 誤差の初めは (長い方 − 1) / 2、負になったら短い軸を進める)</summary>
+    private static List<(int X, int Y)> VdpLinePoints(int x1, int y1, int x2, int y2)
+    {
+        int dx = x2 - x1, dy = y2 - y1, sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
+        int ax = Math.Abs(dx), ay = Math.Abs(dy);
+        var ymaj = ay > ax;
+        var (nx, ny) = ymaj ? (ay, ax) : (ax, ay);
+        var a = (nx - 1) >> 1;
+        int x = x1, y = y1;
+        var pts = new List<(int, int)>();
+        for (var k = 0; k <= nx; k++)
+        {
+            pts.Add((x, y));
+            if (ymaj) y += sy; else x += sx;
+            a -= ny;
+            if (a < 0) { a += nx; if (ymaj) x += sx; else y += sy; }
+        }
+        return pts;
+    }
+
+    [SkippableTheory]
+    [InlineData(5, -10, 5, -1, 100)]         // 全部が左
+    [InlineData(5, 300, 5, 400, 100)]        // 全部が右
+    [InlineData(5, 5, -10, 100, -1)]         // 全部が上
+    [InlineData(5, 5, 1100, 6, 1200)]        // 全部が下 (SCREEN 5)
+    [InlineData(8, 5, 512, 6, 600)]          // 全部が下 (SCREEN 8)
+    [InlineData(5, 5000, 0, 0, 0)]           // −4096〜4095 の外
+    [InlineData(5, 0, 0, 0, -4097)]
+    public void Line_NothingToDraw(int scr, int x1, int y1, int x2, int y2)
+    {
+        var r = new Rig(1, scr);
+        r.Run("VDP_LINE", true, x1, y1, x2, y2, 3);
+        Assert.Equal(0, r.V.PortBytes);
+    }
+
+    // --- 枠 (9-2) ---
+
+    public static IEnumerable<object[]> BoxCases() => new[]
+    {
+        new object[] { 20, 20, 60, 50, new[] { (20, 20, 41, 1), (20, 21, 1, 29), (60, 21, 1, 29), (20, 50, 41, 1) } },
+        new object[] { 60, 50, 20, 20, new[] { (20, 20, 41, 1), (20, 21, 1, 29), (60, 21, 1, 29), (20, 50, 41, 1) } },
+        new object[] { 70, 20, 90, 20, new[] { (70, 20, 21, 1) } },                                   // 1 行
+        new object[] { 100, 20, 100, 40, new[] { (100, 20, 1, 1), (100, 21, 1, 19), (100, 40, 1, 1) } },  // 1 列
+        new object[] { 110, 20, 110, 20, new[] { (110, 20, 1, 1) } },                                 // 1 点
+        new object[] { 120, 20, 140, 21, new[] { (120, 20, 21, 1), (120, 21, 21, 1) } },              // 2 行
+        new object[] { -10, 60, 30, 80, new[] { (0, 60, 31, 1), (30, 61, 1, 19), (0, 80, 31, 1) } },  // 左がはみ出す
+    };
+
+    /// <summary>重ならない四角 (上・左・右・下) を LMMV で塗る。外に出た辺は描かない</summary>
+    [SkippableTheory]
+    [MemberData(nameof(BoxCases))]
+    public void Box_FillsNonOverlappingEdges(int x1, int y1, int x2, int y2, (int Dx, int Dy, int Nx, int Ny)[] rects)
+    {
+        var r = new Rig(1, 5);
+        r.Run("VDP_LOGOP", true, 3);
+        r.Run("VDP_BOX", true, x1, y1, x2, y2, 15);
+        Assert.All(r.V.Commands, c => { Assert.Equal(0x83, Fields(c)["CMD"]); Assert.Equal(15, Fields(c)["CLR"]); });
+        Assert.Equal(rects, r.V.Commands.Select(c => { var f = Fields(c); return (f["DX"], f["DY"], f["NX"], f["NY"]); }));
+    }
+
+    // --- 写す (9-2) ---
+
+    [SkippableTheory]
+    [InlineData(5, 0, 256, 64, 48, 10, 100, 63, 256, 73, 100, 64, 48, 4)]       // 先が右: 右の端から (重ならなくても)
+    [InlineData(5, 10, 100, 40, 30, 13, 102, 49, 129, 52, 131, 40, 30, 12)]      // 先が右下: 右下の端から
+    [InlineData(5, 60, 120, 40, 30, 55, 115, 60, 120, 55, 115, 40, 30, 0)]       // 先が左上
+    [InlineData(5, -20, -10, 60, 40, 230, 190, 5, 29, 255, 229, 6, 30, 12)]      // 元と先がはみ出す
+    [InlineData(5, 200, 300, 80, 20, -30, 5, 230, 300, 0, 5, 26, 20, 0)]         // 先が左にはみ出す
+    [InlineData(8, 0, 500, 10, 20, 0, 0, 0, 500, 0, 0, 10, 12, 0)]               // 元が下にはみ出す (SCREEN 8 は 511 まで)
+    public void Copy_ClipsAndPicksTheDirection(int scr, int sx, int sy, int w, int h, int dx, int dy,
+                                               int esx, int esy, int edx, int edy, int enx, int eny, int arg)
+    {
+        var r = new Rig(1, scr);
+        r.Run("VDP_LOGOP", true, 8);
+        r.Run("VDP_COPY", true, sx, sy, w, h, dx, dy);
+        var cmd = Assert.Single(r.V.Commands);
+        AssertCmd(cmd, ("SX", esx), ("SY", esy), ("DX", edx), ("DY", edy), ("NX", enx), ("NY", eny), ("ARG", arg), ("CMD", 0x98));
+    }
+
+    [SkippableTheory]
+    [InlineData(0, 0, 0, 10, 5, 5)]          // w = 0
+    [InlineData(0, 0, 10, -1, 5, 5)]         // h < 0
+    [InlineData(300, 0, 10, 10, 5, 5)]       // 元が右の外
+    [InlineData(0, 0, 50, 10, -100, 5)]      // 先が全部左
+    [InlineData(0, 1020, 10, 10, 0, 0)]      // 元の行が 1023 までの 4 行だけ……
+    public void Copy_NothingOrPartial(int sx, int sy, int w, int h, int dx, int dy)
+    {
+        var r = new Rig(1, 5);
+        r.Run("VDP_COPY", true, sx, sy, w, h, dx, dy);
+        if (sy == 1020)
+        {
+            AssertCmd(Assert.Single(r.V.Commands), ("SY", 1020), ("NY", 4));
+            return;
+        }
+        Assert.Equal(0, r.V.PortBytes);
+    }
+
+    // --- 送る (9-2) ---
+
+    private static byte[] Image(int n) => Enumerable.Range(0, n).Select(i => (byte)(i * 37 + 11)).ToArray();
+
+    /// <summary>
+    /// HMMC: 初めのバイトはコマンドの前に R#44 へ、残りは TR = 1 を見てから R#44 へ (R#17 = 44、番号を進めない)。
+    /// 左・上にはみ出した列・行のバイトは飛ばす。SCREEN 5 は x・w を偶数に切り捨てる
+    /// </summary>
+    [SkippableTheory]
+    [InlineData(5, 100, 150, 16, 8, 100, 150, 16, 8, 0, 0)]
+    [InlineData(5, -3, 180, 16, 8, 0, 180, 12, 8, 2, 0)]      // x = −3 → −4、4 ドット (2 バイト) 飛ばす
+    [InlineData(5, 31, 160, 15, 8, 30, 160, 14, 8, 0, 0)]     // x・w を偶数に (1 行 7 バイト)
+    [InlineData(5, 250, 1020, 16, 8, 250, 1020, 6, 4, 0, 0)]  // 右と下がはみ出す
+    [InlineData(5, 30, -4, 16, 8, 30, 0, 16, 4, 0, 4)]        // 上に 4 行はみ出す
+    [InlineData(8, -3, 505, 8, 8, 0, 505, 5, 7, 3, 0)]
+    public void Put_StreamsTheVisibleBytes(int scr, int x, int y, int w, int h, int dx, int dy, int nx, int ny, int skipBytes, int skipRows)
+    {
+        var r = new Rig(1, scr);
+        r.V.Ppb = scr == 5 ? 2 : 1;
+        r.V.TrDelay = 3;
+        var img = Image(64);
+        const int src = 0x2000;
+        img.CopyTo(r.Mem, src);
+        r.Run("VDP_PUT", true, x, y, w, h, src);
+        var cmd = Assert.Single(r.V.Commands);
+        AssertCmd(cmd, ("DX", dx), ("DY", dy), ("NX", nx), ("NY", ny), ("ARG", 0), ("CMD", 0xF0));
+        var ppb = scr == 5 ? 2 : 1;
+        var stride = (scr == 5 ? w & ~1 : w) / ppb;
+        var rowBytes = nx / ppb;
+        var expect = new List<int>();
+        for (var j = 0; j < ny; j++)
+            for (var i = 0; i < rowBytes; i++)
+                expect.Add(img[(j + skipRows) * stride + skipBytes + i]);
+        Assert.Equal(expect[0], Fields(cmd)["CLR"]);
+        Assert.Equal(expect.Skip(1), r.V.Stream);
+        Assert.Equal(0, r.V.HmmcLeft);
+        Assert.Contains((17, 44 | 0x80), r.V.Writes);
+    }
+
+    [SkippableTheory]
+    [InlineData(5, 300, 0, 8, 8)]
+    [InlineData(5, 0, 0, 1, 8)]      // SCREEN 5 で w = 1 → 0
+    [InlineData(5, 0, -8, 8, 8)]
+    [InlineData(8, 0, 512, 8, 8)]
+    public void Put_NothingToSend(int scr, int x, int y, int w, int h)
+    {
+        var r = new Rig(1, scr);
+        r.Run("VDP_PUT", true, x, y, w, h, 0x2000);
+        Assert.Equal(0, r.V.PortBytes);
+    }
+
+    /// <summary>
+    /// TR がいつもすぐ 1 でも、送る間に割り込みを通す (長い絵を送る間に、BIOS の割り込み・PSG が止まらない)。
+    /// はみ出す線を 1 点ずつ描く間も同じ
+    /// </summary>
+    [SkippableFact]
+    public void LongTransfers_OpenInterruptWindows()
+    {
+        var r = new Rig(1, 8);
+        r.Run("VDP_PUT", true, 0, 0, 64, 64, 0x2000);       // 4096 バイト、TR はいつもすぐ 1
+        Assert.Equal(4095, r.V.Stream.Count);
+        var ei0 = r.Cpu.EiCount;
+        r.Run("VDP_PUT", true, 0, 0, 64, 64, 0x2000);
+        Assert.True(r.Cpu.EiCount - ei0 >= 4095, $"送る間に割り込みを通したのは {r.Cpu.EiCount - ei0} 回");
+        ei0 = r.Cpu.EiCount;
+        r.Run("VDP_LINE", true, -100, 0, 255, 100, 1);    // はみ出す線 (256 点)
+        Assert.True(r.Cpu.EiCount - ei0 >= 256, $"線を描く間に割り込みを通したのは {r.Cpu.EiCount - ei0} 回");
+        ei0 = r.Cpu.EiCount;
+        r.Run("VDP_PUT", false, 0, 0, 64, 64, 0x2000);      // 止めて呼べば通さない
+        Assert.Equal(ei0, r.Cpu.EiCount);
+    }
+
+    /// <summary>
+    /// 割り込みを止めたまま続けて動かす命令の数に上限がある (画面の外の点が長く続く線・長い PUT・多くの点の線)。
+    /// 上限は、1 点・1 バイト・1 コマンドの間の命令の数 (数十) に余裕を見た値
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("VDP_LINE", new[] { -4096, 0, 0, 0, 1 })]          // 4096 点が画面の外
+    [InlineData("VDP_LINE", new[] { -4096, -4000, 4095, 4000, 1 })]
+    [InlineData("VDP_LINE", new[] { 0, 0, 255, 511, 1 })]           // LINE コマンド (SCREEN 8 の範囲の中)
+    [InlineData("VDP_PUT", new[] { 0, 0, 64, 64, 0x2000 })]
+    [InlineData("VDP_BOX", new[] { -10, -10, 300, 1100, 1 })]
+    [InlineData("VDP_COPY", new[] { -20, -10, 60, 40, 230, 190 })]
+    public void InterruptsAreNeverOffForLong(string name, int[] args)
+    {
+        var r = new Rig(1, 8);
+        r.V.BusyPerCommand = 3;
+        r.Cpu.LongestDi = 0;
+        r.Run(name, true, args);
+        Assert.True(r.Cpu.LongestDi < 400, $"{name}: 割り込みを止めたまま {r.Cpu.LongestDi} 命令");
+    }
+
+    [SkippableTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Put_KeepsTheInterruptState(bool iff)
+    {
+        var r = new Rig(1, 5);
+        r.V.Ppb = 2;
+        r.V.TrDelay = 2;
+        r.Run("VDP_PUT", iff, 0, 0, 8, 2, 0x2000);
+        Assert.Equal(7, r.V.Stream.Count);
+    }
+
     // --- 待ちと割り込み ---
 
     [SkippableTheory]
@@ -519,7 +787,7 @@ public class MsxVdpTests
         var ei0 = r.Cpu.EiCount;
         r.Run("VDP_WAIT", iff);
         Assert.Equal(4, r.V.Polls);
-        Assert.Equal(iff ? 3 + 1 : 0, r.Cpu.EiCount - ei0);   // 待つ間に 3 回、戻るときに 1 回
+        Assert.Equal(iff ? 4 + 1 : 0, r.Cpu.EiCount - ei0);   // 読む前に毎回 (4 回)、戻るときに 1 回
     }
 
     [SkippableFact]
@@ -554,6 +822,10 @@ public class MsxVdpTests
         r.Run("VDP_VSCROLL", iff, 1);
         r.Run("VDP_HSCROLL", iff, 1);
         r.Run("VDP_WAIT", iff);
+        r.Run("VDP_LINE", iff, 1, 2, 30, 40, 5);
+        r.Run("VDP_LINE", iff, -1, 2, 30, 40, 5);
+        r.Run("VDP_BOX", iff, 1, 2, 30, 40, 5);
+        r.Run("VDP_COPY", iff, 1, 2, 30, 40, 5, 6);
     }
 
     // --- 終わるときの戻し ---

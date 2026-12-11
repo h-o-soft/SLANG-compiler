@@ -139,20 +139,25 @@ OUT ($99),A
 LD A,B
 RET
 
-; 動いているコマンドの終わり (S#2 の CE が 0) を待つ。DI の中で呼ぶ。1 回読むごとに、入るときに許されていれば
-; 割り込みを通す (EI の次の命令の後で受ける)。A・B が変わる
+; 動いているコマンドの終わり (S#2 の CE が 0) を待つ。DI の中で呼ぶ。読む前に毎回、入るときに許されていれば
+; 割り込みを通す (待たずに済むときも通すので、コマンドを続けて出す長い描き方でも割り込みが止まらない)。A・B が変わる
 VDPWAITCE:
+CALL VDPOPEN
 LD A,2
 CALL VDPSTAT
 RRCA
-RET NC
+JR C,VDPWAITCE
+RET
+
+; 入るときに割り込みが許されていれば、ここで 1 度割り込みを通す (EI の次の命令の後で受ける)。DI のまま戻る。A が変わる
+VDPOPEN:
 LD A,(VDPIFF)
 OR A
-JR Z,VDPWAITCE
+RET Z
 EI
 NOP
 DI
-JR VDPWAITCE
+RET
 
 ; 前のコマンドの終わりを待って、VDPCMDB の 15 バイトを R#32〜R#46 に書く (最後の R#46 でコマンドが始まる)。
 ; DI の中で呼ぶ。A・B・C・H・L が変わる
@@ -242,8 +247,9 @@ POP HL
 SCF
 RET
 
-; C = 色を、今の画面のモード (A = 5・8) の 1 点の色にする (SCREEN 5 は下の 4 ビット)。A が変わる
+; C = 色を、今の画面のモードの 1 点の色にする (SCREEN 5 は下の 4 ビット)。A が変わる
 VDPCOLOR:
+LD A,($FCAF)            ; SCRMOD
 CP 8
 RET Z
 LD A,C
@@ -684,4 +690,762 @@ LD (VDPCMDB+14),A
 JP VDPCMD
 .out
 POP BC
+RET
+
+
+; @name VDPDRAW2
+; @resident shared
+; @calls VDPBASE
+; @works VDPARG2:12,VDPI0:2,VDPI1:2,VDPLIM:2
+; VDP_LINE・VDP_BOX・VDP_COPY・VDP_PUT の下回り。VDPGETARGS (スタックの引数を VDPARG2 へ)・VDPINXY (点が範囲の中か)・
+; VDPSPAN (写す・送る四角の 1 つの軸を切り詰める)・VDPSORT (2 つの値を小さい順に)
+
+; B = 引数の数 (4〜6)。関数から直に呼ぶ。スタックの引数を、1 つめから順に VDPARG2 (+0, +2, …) へ写す。
+; スタックは近い順に (この戻り先), (関数の戻り先), 最後の引数, …, 1 つめの引数。A・B・D・E・H・L が変わる
+VDPGETARGS:
+LD HL,4
+ADD HL,SP
+LD DE,VDPARG2-2
+LD A,B
+ADD A,A
+ADD A,E
+LD E,A
+ADC A,D
+SUB E
+LD D,A                  ; DE = VDPARG2 + 2 × (B - 1) (最後の引数の置き場)
+.copy
+LD A,(HL)
+LD (DE),A
+INC HL
+INC DE
+LD A,(HL)
+LD (DE),A
+INC HL
+DEC DE
+DEC DE
+DEC DE
+DJNZ .copy
+RET
+
+; HL = x、DE = y (符号付き) が範囲の中なら NC、外ならキャリー。A が変わる
+VDPINXY:
+LD A,H
+OR A
+SCF
+RET NZ
+PUSH HL
+LD HL,(VDPYMAX)
+OR A
+SBC HL,DE               ; y > VDPYMAX (負の数も) ならキャリー
+POP HL
+RET
+
+; HL の所の 2 つの値 (符号付き) を小さい順に並べ替える。A・B・C・D・E・H・L が変わる
+VDPSORT:
+LD E,(HL)
+INC HL
+LD D,(HL)
+INC HL
+LD C,(HL)
+INC HL
+LD B,(HL)               ; DE = 1 つめ、BC = 2 つめ
+PUSH HL
+LD H,B
+LD L,C
+LD A,H
+XOR $80
+LD H,A
+LD A,D
+XOR $80
+LD D,A
+OR A
+SBC HL,DE               ; 2 つめ − 1 つめ (符号付きの大きさを、8000H を足して符号なしで比べる)
+POP HL
+RET NC
+LD A,D
+XOR $80
+LD D,A                  ; DE を元に戻す
+LD (HL),D
+DEC HL
+LD (HL),E
+DEC HL
+LD (HL),B
+DEC HL
+LD (HL),C
+RET
+
+; 1 つの軸の切り詰め。HL の所に元の座標 s、HL + 4 に長さ n、HL + 8 に先の座標 d (符号付き)、DE = 範囲の数 (1〜1024)。
+; 写すのは 0 ≤ i < n のうち、s + i と d + i がどちらも 0〜DE − 1 にある i だけ (i0 ≤ i < i1)。
+; s・d に i0 を足し、n を i1 − i0 にして書き戻す。キャリー = 写す所が無い。VDPI0 に i0 が残る
+VDPSPAN:
+PUSH HL
+LD (VDPLIM),DE
+LD BC,4
+ADD HL,BC
+LD E,(HL)
+INC HL
+LD D,(HL)               ; DE = n
+LD A,D
+OR E
+JR Z,.none
+BIT 7,D
+JR NZ,.none             ; n ≤ 0
+LD (VDPI1),DE
+LD HL,0
+LD (VDPI0),HL
+POP HL
+PUSH HL
+CALL .one               ; s
+JR C,.none
+POP HL
+PUSH HL
+LD BC,8
+ADD HL,BC
+CALL .one               ; d
+JR C,.none
+LD HL,(VDPI0)
+LD DE,(VDPI1)
+OR A
+SBC HL,DE
+JR NC,.none             ; i0 ≥ i1
+POP HL
+PUSH HL
+CALL .add               ; s += i0
+POP HL
+PUSH HL
+LD BC,8
+ADD HL,BC
+CALL .add               ; d += i0
+POP HL
+LD BC,4
+ADD HL,BC
+PUSH HL
+LD HL,(VDPI1)
+LD DE,(VDPI0)
+OR A
+SBC HL,DE
+EX DE,HL                ; DE = i1 − i0
+POP HL
+LD (HL),E
+INC HL
+LD (HL),D
+OR A
+RET
+.none
+POP HL
+SCF
+RET
+; HL の所の座標 v: v ≥ 範囲の数ならキャリー。i1 = min(i1, 範囲の数 − v)、v < 0 なら i0 = max(i0, −v)
+.one
+LD E,(HL)
+INC HL
+LD D,(HL)               ; DE = v
+LD HL,(VDPLIM)
+BIT 7,D
+JR NZ,.neg
+OR A
+SBC HL,DE               ; 範囲の数 − v
+JR Z,.full
+JR C,.full
+JR .min
+.neg
+OR A
+SBC HL,DE               ; 範囲の数 − v (= 範囲の数 + |v|、符号なしで 33792 まで)
+PUSH HL
+LD HL,0
+OR A
+SBC HL,DE               ; −v
+LD DE,(VDPI0)
+OR A
+SBC HL,DE
+ADD HL,DE
+JR C,.keep
+LD (VDPI0),HL
+.keep
+POP HL
+.min
+LD DE,(VDPI1)
+OR A
+SBC HL,DE
+ADD HL,DE
+JR NC,.ok
+LD (VDPI1),HL
+.ok
+OR A
+RET
+.full
+SCF
+RET
+; (HL) += i0
+.add
+LD E,(HL)
+INC HL
+LD D,(HL)
+EX DE,HL
+LD BC,(VDPI0)
+ADD HL,BC
+EX DE,HL
+LD (HL),D
+DEC HL
+LD (HL),E
+RET
+
+
+; @name VDP_LINE
+; @resident shared
+; @param_count 5
+; @calls VDPDRAW2,VDP_PSET
+; @works VDPLNX:2,VDPLNY:2,VDPLARG:1,VDPLX:2,VDPLY:2,VDPLE:2,VDPLN:2
+; VDP_LINE(x1, y1, x2, y2, c): 線 (両端を含む、VDP_LOGOP の論理演算)。端が両方とも範囲の中なら LINE コマンド。
+; どちらかが外なら、LINE コマンドと同じ歩み方で線の全体をたどり、範囲の中の点だけを PSET コマンドで描く。
+; 端が −4096〜4095 の外にあるとき・両端が同じ側の外にあるときは何もしない。スタックは近い順に (戻り先), c, y2, x2, y1, x1
+CALL VDPREADY
+RET C
+LD B,5
+CALL VDPGETARGS         ; x1 +0, y1 +2, x2 +4, y2 +6, c +8
+LD A,(VDPARG2+8)
+LD C,A
+CALL VDPCOLOR
+CALL VDPENTER
+CALL VDPLINE
+JP VDPLEAVE
+
+; VDPARG2 の線 (x1, y1, x2, y2) を色 C で描く (DI の中)
+VDPLINE:
+LD HL,VDPARG2+1
+LD B,4
+.rng
+LD A,(HL)               ; 上のバイト + 10H の上の 3 ビットが 0 なら −4096〜4095
+ADD A,$10
+AND $E0
+RET NZ
+INC HL
+INC HL
+DJNZ .rng
+LD B,0                  ; ARG (MAJ・DIX・DIY)
+LD HL,(VDPARG2+4)
+LD DE,(VDPARG2)
+OR A
+SBC HL,DE               ; x2 − x1
+BIT 7,H
+JR Z,.ax
+SET 2,B                 ; DIX (左へ)
+CALL .neg
+.ax
+PUSH HL                 ; |x2 − x1|
+LD HL,(VDPARG2+6)
+LD DE,(VDPARG2+2)
+OR A
+SBC HL,DE               ; y2 − y1
+BIT 7,H
+JR Z,.ay
+SET 3,B                 ; DIY (上へ)
+CALL .neg
+.ay
+POP DE                  ; DE = |dx|、HL = |dy|
+OR A
+SBC HL,DE
+ADD HL,DE
+JR C,.xmaj
+JR Z,.xmaj
+SET 0,B                 ; MAJ (y が長い)
+EX DE,HL
+.xmaj
+LD (VDPLNX),DE          ; 長い方
+LD (VDPLNY),HL          ; 短い方
+LD A,B
+LD (VDPLARG),A
+LD HL,(VDPARG2)
+LD DE,(VDPARG2+2)
+CALL VDPINXY
+JR C,.soft
+LD HL,(VDPARG2+4)
+LD DE,(VDPARG2+6)
+CALL VDPINXY
+JR C,.soft
+LD HL,(VDPARG2)
+LD (VDPCMDB+4),HL       ; DX
+LD HL,(VDPARG2+2)
+LD (VDPCMDB+6),HL       ; DY
+LD HL,(VDPLNX)
+LD (VDPCMDB+8),HL       ; NX
+LD HL,(VDPLNY)
+LD (VDPCMDB+10),HL      ; NY
+LD A,C
+LD (VDPCMDB+12),A       ; CLR
+LD A,(VDPLARG)
+LD (VDPCMDB+13),A       ; ARG
+LD A,(VDPLOP)
+OR $70                  ; LINE
+LD (VDPCMDB+14),A
+JP VDPCMD
+.neg
+EX DE,HL
+LD HL,0
+OR A
+SBC HL,DE
+RET
+; どちらかの端が外: 両端が同じ側の外なら何もしない。そうでなければ、LINE コマンドと同じ歩み方 (誤差の初めは
+; (長い方 − 1) / 2、1 点ごとに短い方を引き、負になったら長い方を足して短い軸を 1 つ進める) で線の全体を
+; たどり、範囲の中の点だけを描く
+.soft
+LD HL,(VDPARG2)
+LD DE,(VDPARG2+4)
+CALL .sidex
+RET C
+LD HL,(VDPARG2+2)
+LD DE,(VDPARG2+6)
+CALL .sidey
+RET C
+LD HL,(VDPARG2)
+LD (VDPLX),HL
+LD HL,(VDPARG2+2)
+LD (VDPLY),HL
+LD HL,(VDPLNX)
+DEC HL
+SRA H
+RR L
+LD (VDPLE),HL           ; (長い方 − 1) / 2
+LD HL,(VDPLNX)
+INC HL
+LD (VDPLN),HL           ; 点の数 = 長い方 + 1
+.walk
+CALL VDPOPEN            ; 画面の外の点が続いても、1 点ごとに割り込みを通す
+LD HL,(VDPLX)
+LD DE,(VDPLY)
+CALL VDPINXY
+CALL NC,VDPPSET
+LD A,(VDPLARG)
+RRCA
+JR C,.ymaj
+CALL .stepx
+JR .err
+.ymaj
+CALL .stepy
+.err
+LD HL,(VDPLE)
+LD DE,(VDPLNY)
+OR A
+SBC HL,DE
+BIT 7,H
+JR Z,.keep
+LD DE,(VDPLNX)
+ADD HL,DE
+LD (VDPLE),HL
+LD A,(VDPLARG)
+RRCA
+JR C,.minx
+CALL .stepy
+JR .cnt
+.minx
+CALL .stepx
+JR .cnt
+.keep
+LD (VDPLE),HL
+.cnt
+LD HL,(VDPLN)
+DEC HL
+LD (VDPLN),HL
+LD A,H
+OR L
+JR NZ,.walk
+RET
+.stepx
+LD HL,(VDPLX)
+LD A,(VDPLARG)
+BIT 2,A
+JR NZ,.decx
+INC HL
+JR .setx
+.decx
+DEC HL
+.setx
+LD (VDPLX),HL
+RET
+.stepy
+LD HL,(VDPLY)
+LD A,(VDPLARG)
+BIT 3,A
+JR NZ,.decy
+INC HL
+JR .sety
+.decy
+DEC HL
+.sety
+LD (VDPLY),HL
+RET
+; HL・DE (x の両端) が、どちらも 0 より左か、どちらも 255 より右ならキャリー
+.sidex
+LD A,H
+AND D
+RLCA
+RET C
+LD A,H
+OR A
+JR Z,.no
+BIT 7,H
+JR NZ,.no
+LD A,D
+OR A
+JR Z,.no
+BIT 7,D
+JR NZ,.no
+SCF
+RET
+.no
+OR A
+RET
+; HL・DE (y の両端) が、どちらも 0 より上か、どちらも VDPYMAX より下ならキャリー
+.sidey
+LD A,H
+AND D
+RLCA
+RET C
+CALL .below
+JR NC,.no
+EX DE,HL
+.below
+BIT 7,H                 ; HL > VDPYMAX (負の数は除く) ならキャリー
+JR NZ,.no
+PUSH DE
+EX DE,HL
+LD HL,(VDPYMAX)
+OR A
+SBC HL,DE
+EX DE,HL
+POP DE
+RET
+
+
+; @name VDP_BOX
+; @resident shared
+; @param_count 5
+; @calls VDPDRAW2,VDP_BFILL
+; @works VDPBOX:8
+; VDP_BOX(x1, y1, x2, y2, c): 四角の枠 (両端を含む、どちらの順でも、VDP_LOGOP の論理演算)。重ならない 4 つの四角
+; (上・下・左・右) を VDP_BFILL と同じに切り詰めて塗るので、どの点にも論理演算を 1 回だけ掛ける。
+; スタックは近い順に (戻り先), c, y2, x2, y1, x1
+CALL VDPREADY
+RET C
+LD B,5
+CALL VDPGETARGS         ; x1 +0, y1 +2, x2 +4, y2 +6, c +8
+LD A,(VDPARG2+8)
+LD C,A
+CALL VDPCOLOR
+LD HL,(VDPARG2)
+LD (VDPBOX),HL          ; x1
+LD HL,(VDPARG2+4)
+LD (VDPBOX+2),HL        ; x2
+LD HL,(VDPARG2+2)
+LD (VDPBOX+4),HL        ; y1
+LD HL,(VDPARG2+6)
+LD (VDPBOX+6),HL        ; y2
+PUSH BC
+LD HL,VDPBOX
+CALL VDPSORT
+LD HL,VDPBOX+4
+CALL VDPSORT
+POP BC
+CALL VDPENTER
+LD HL,(VDPBOX+4)        ; 上: (x1, y1)〜(x2, y1)
+LD (VDPARG+4),HL
+LD (VDPARG+6),HL
+CALL .xs
+CALL .fill
+LD HL,(VDPBOX+6)        ; 下: (x1, y2)〜(x2, y2)。y2 = y1 なら描かない
+LD DE,(VDPBOX+4)
+OR A
+SBC HL,DE
+JR Z,.done
+LD A,H                  ; y2 − y1 < 2 なら、左右は無い
+OR A
+JR NZ,.sides
+LD A,L
+CP 2
+JR C,.bottom
+.sides
+LD HL,(VDPBOX+4)        ; 左: (x1, y1 + 1)〜(x1, y2 − 1)
+INC HL
+LD (VDPARG+4),HL
+LD HL,(VDPBOX+6)
+DEC HL
+LD (VDPARG+6),HL
+LD HL,(VDPBOX)
+LD (VDPARG),HL
+LD (VDPARG+2),HL
+CALL .fill
+LD HL,(VDPBOX+2)        ; 右: (x2, y1 + 1)〜(x2, y2 − 1)。x2 = x1 なら描かない
+LD DE,(VDPBOX)
+OR A
+SBC HL,DE
+JR Z,.bottom
+LD HL,(VDPBOX+4)
+INC HL
+LD (VDPARG+4),HL
+LD HL,(VDPBOX+6)
+DEC HL
+LD (VDPARG+6),HL
+LD HL,(VDPBOX+2)
+LD (VDPARG),HL
+LD (VDPARG+2),HL
+CALL .fill
+.bottom
+LD HL,(VDPBOX+6)
+LD (VDPARG+4),HL
+LD (VDPARG+6),HL
+CALL .xs
+CALL .fill
+.done
+JP VDPLEAVE
+.xs
+LD HL,(VDPBOX)
+LD (VDPARG),HL
+LD HL,(VDPBOX+2)
+LD (VDPARG+2),HL
+RET
+; VDPFILL は C (色) を壊すので、残す
+.fill
+PUSH BC
+CALL VDPFILL
+POP BC
+RET
+
+
+; @name VDP_COPY
+; @resident shared
+; @param_count 6
+; @calls VDPDRAW2
+; VDP_COPY(sx, sy, w, h, dx, dy): VRAM の中の四角 (w × h) を (sx, sy) から (dx, dy) へ写す (LMMM、VDP_LOGOP の
+; 論理演算。T つきなら色 0 の点を写さない)。元と先の両方が範囲の中の所だけ写す。重なっても壊さない
+; (先が右・下なら、右・下の端から写す)。スタックは近い順に (戻り先), dy, dx, h, w, sy, sx
+CALL VDPREADY
+RET C
+LD B,6
+CALL VDPGETARGS         ; sx +0, sy +2, w +4, h +6, dx +8, dy +10
+CALL VDPENTER
+LD HL,VDPARG2
+LD DE,256
+CALL VDPSPAN
+JR C,.out
+LD HL,VDPARG2+2
+LD DE,(VDPYMAX)
+INC DE
+CALL VDPSPAN
+JR C,.out
+LD B,0
+LD HL,(VDPARG2+8)       ; dx > sx なら右の端から
+LD DE,(VDPARG2)
+OR A
+SBC HL,DE
+JR Z,.y
+JR C,.y
+SET 2,B
+LD HL,VDPARG2
+CALL .end
+.y
+LD HL,(VDPARG2+10)      ; dy > sy なら下の端から
+LD DE,(VDPARG2+2)
+OR A
+SBC HL,DE
+JR Z,.cmd
+JR C,.cmd
+SET 3,B
+LD HL,VDPARG2+2
+CALL .end
+.cmd
+LD HL,(VDPARG2)
+LD (VDPCMDB+0),HL       ; SX
+LD HL,(VDPARG2+2)
+LD (VDPCMDB+2),HL       ; SY
+LD HL,(VDPARG2+8)
+LD (VDPCMDB+4),HL       ; DX
+LD HL,(VDPARG2+10)
+LD (VDPCMDB+6),HL       ; DY
+LD HL,(VDPARG2+4)
+LD (VDPCMDB+8),HL       ; NX
+LD HL,(VDPARG2+6)
+LD (VDPCMDB+10),HL      ; NY
+LD A,B
+LD (VDPCMDB+13),A       ; ARG
+LD A,(VDPLOP)
+OR $90                  ; LMMM
+LD (VDPCMDB+14),A
+CALL VDPCMD
+.out
+JP VDPLEAVE
+; HL の軸 (s が HL、n が HL + 4、d が HL + 8) の s・d に n − 1 を足す (向きを逆にして端から写す)。B は変えない
+.end
+PUSH BC
+PUSH HL
+LD BC,4
+ADD HL,BC
+LD C,(HL)
+INC HL
+LD B,(HL)
+DEC BC                  ; BC = n − 1
+POP HL
+PUSH HL
+CALL .addbc
+POP HL
+LD DE,8
+ADD HL,DE
+CALL .addbc
+POP BC
+RET
+.addbc
+LD E,(HL)
+INC HL
+LD D,(HL)
+EX DE,HL
+ADD HL,BC
+EX DE,HL
+LD (HL),D
+DEC HL
+LD (HL),E
+RET
+
+
+; @name VDP_PUT
+; @resident shared
+; @param_count 5
+; @calls VDPDRAW2
+; @works VDPPTR:2,VDPROWS:2,VDPRB:2,VDPSTRIDE:2,VDPXSKIP:2
+; VDP_PUT(x, y, w, h, src): プログラムのメモリーの絵 src (w × h、1 行 = w ドット分のバイト。SCREEN 5 は 1 バイトに
+; 2 ドットで、上の 4 ビットが左) を、VRAM の四角 (x, y)〜 へ送る (HMMC)。SCREEN 5 は x・w を偶数に切り捨てる。
+; 先が範囲の中の所だけ送り、はみ出した列・行のバイトは飛ばす。スタックは近い順に (戻り先), src, h, w, y, x
+CALL VDPREADY
+RET C
+LD B,5
+CALL VDPGETARGS         ; x +0, y +2, w +4, h +6, src +8
+LD HL,(VDPARG2+8)
+LD (VDPPTR),HL
+LD HL,(VDPARG2+4)       ; 1 行のバイトの数 (切り詰める前)
+LD A,($FCAF)
+CP 8
+JR Z,.s8
+LD A,(VDPARG2)          ; SCREEN 5: x・w を偶数に
+AND $FE
+LD (VDPARG2),A
+LD A,L
+AND $FE
+LD L,A
+LD (VDPARG2+4),HL
+SRA H
+RR L
+.s8
+LD (VDPSTRIDE),HL
+LD HL,(VDPARG2)         ; 先だけを見るので、元の座標 (+8・+10) にも先と同じ値を置く
+LD (VDPARG2+8),HL
+LD HL,(VDPARG2+2)
+LD (VDPARG2+10),HL
+CALL VDPENTER
+LD HL,VDPARG2
+LD DE,256
+CALL VDPSPAN
+JP C,.out
+LD HL,(VDPI0)
+LD (VDPXSKIP),HL        ; 左ではみ出したドットの数
+LD HL,VDPARG2+2
+LD DE,(VDPYMAX)
+INC DE
+CALL VDPSPAN
+JP C,.out
+LD DE,(VDPI0)           ; 上ではみ出した行の数 × 1 行のバイト
+LD BC,(VDPSTRIDE)
+CALL .mul
+LD DE,(VDPPTR)
+ADD HL,DE
+LD DE,(VDPXSKIP)
+LD BC,(VDPARG2+4)       ; 1 行に送るドット
+LD A,($FCAF)
+CP 8
+JR Z,.b8
+SRL D
+RR E                    ; SCREEN 5 はドットの半分がバイト
+SRL B
+RR C
+.b8
+ADD HL,DE
+LD (VDPPTR),HL          ; 初めの行の初めのバイト
+LD (VDPRB),BC
+LD HL,(VDPARG2+6)
+LD (VDPROWS),HL
+LD HL,(VDPARG2)
+LD (VDPCMDB+4),HL       ; DX
+LD HL,(VDPARG2+2)
+LD (VDPCMDB+6),HL       ; DY
+LD HL,(VDPARG2+4)
+LD (VDPCMDB+8),HL       ; NX
+LD HL,(VDPARG2+6)
+LD (VDPCMDB+10),HL      ; NY
+LD HL,(VDPPTR)
+LD A,(HL)
+LD (VDPCMDB+12),A       ; 初めのバイトは、コマンドを出す前に R#44 へ
+XOR A
+LD (VDPCMDB+13),A       ; ARG
+LD A,$F0                ; HMMC
+LD (VDPCMDB+14),A
+CALL VDPCMD
+LD A,44+$80             ; R#17 = 44 (番号を進めない間接の書き込み)
+OUT ($99),A
+LD A,$91
+OUT ($99),A
+LD HL,(VDPPTR)
+INC HL
+LD DE,(VDPRB)
+DEC DE                  ; 初めの行の残り
+.row
+LD A,D
+OR E
+JR Z,.next
+CALL .tr
+JP C,.out
+LD A,(HL)
+OUT ($9B),A
+INC HL
+DEC DE
+JR .row
+.next
+LD HL,(VDPROWS)
+DEC HL
+LD (VDPROWS),HL
+LD A,H
+OR L
+JR Z,.out
+LD HL,(VDPPTR)
+LD DE,(VDPSTRIDE)
+ADD HL,DE
+LD (VDPPTR),HL
+LD DE,(VDPRB)
+JR .row
+.out
+JP VDPLEAVE
+; S#2 の TR が 1 になるまで待つ (NC)。CE が 0 (コマンドが終わった) ならキャリー。読む前に毎回、入るときに許されて
+; いれば割り込みを通す (TR がすぐ 1 でも通すので、長い絵を送る間も割り込みが止まらない)。A・B が変わる
+.tr
+CALL VDPOPEN
+LD A,2
+CALL VDPSTAT
+RLCA
+CCF
+RET NC                  ; TR = 1
+RRCA
+RRCA
+CCF
+RET C                   ; CE = 0
+JR .tr
+; HL = DE × BC (下の 16 ビット)
+.mul
+LD HL,0
+LD A,16
+.mul1
+ADD HL,HL
+EX DE,HL
+ADD HL,HL
+EX DE,HL
+JR NC,.mul2
+ADD HL,BC
+.mul2
+DEC A
+JR NZ,.mul1
 RET
