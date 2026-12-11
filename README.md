@@ -195,6 +195,7 @@ VDP_PALETTE(15, 7, 3, 0);            // パレット 15 を R7 G3 B0 に
 | `VDP_BOX(x1, y1, x2, y2, c)` | 四角の枠 (両端を含む、どちらの順でも)。XOR でも角を 2 回描かない |
 | `VDP_COPY(sx, sy, w, h, dx, dy)` | VRAM の中の四角 (w × h) を (sx, sy) から (dx, dy) へ写す。ページをまたいでも、重なっていてもよい |
 | `VDP_PUT(x, y, w, h, src)` | プログラムのメモリーの絵 src (w × h) を VRAM の (x, y) へ送る。1 行は w ドット分のバイトで、SCREEN 5 は 1 バイトに 2 ドット (上の 4 ビットが左)、SCREEN 8 は 1 バイトに 1 ドット。SCREEN 5 は x・w を偶数に切り捨てる |
+| `VDP_BLOAD(f, name, p)` | BASIC の `BSAVE "name",始め,終わり,S` で作ったファイル (`.SC5`・`.SC8` など) を、ファイルの番号 f で開いてページ p へ読み、閉じる (msx2・msxlsx だけ。下の「画像のファイルを読む」) |
 | `VDP_LOGOP(op)` | この後の `VDP_PSET`・`VDP_BFILL`・`VDP_LINE`・`VDP_BOX`・`VDP_COPY` の論理演算 (`VDP_PUT` は使わない)。0 = そのまま・1 = AND・2 = OR・3 = XOR・4 = NOT。8〜12 は同じ演算で、色 0 の点を描かない (T つき)。始めは 0 |
 | `VDP_WAIT()` | 動いている VDP コマンドの終わりを待つ |
 | `VDP_PALETTE(n, r, g, b)` | パレット n (0〜15) を r・g・b (それぞれ 0〜7) にする |
@@ -222,7 +223,16 @@ VDP_PALETTE(15, 7, 3, 0);            // パレット 15 を R7 G3 B0 に
 
 - 描く関数は、VDP にコマンドを出したら終わりを待たずに戻ります (次のコマンドの前に待ちます)。**`VDP_` の関数の後で、BIOS で VRAM・VDP を触る関数 (`MSX_SCREEN`・`MSX_VWRITE`・`MSX_VFILL`・`SET_VDP_REG` など) を使うときは、先に `VDP_WAIT()` を呼んでください。**
 - SCREEN 5・8 で VRAM に書くときは、`MSX_VWRITE`・`MSX_VFILL` (BIOS、番地は 16 ビット) でなく、`VDP_PUT` などの `VDP_` の関数を使ってください。
-- 例: `examples/MSX2VDP.SL` (枠・線・透明つきで写す・スクロール)、`examples/MSX2PIC.SL` (SCREEN 5 の絵のファイル `PIC.SC5` を 32 行ずつ読んで `VDP_PUT` で送る)。
+- 例: `examples/MSX2VDP.SL` (枠・線・透明つきで写す・スクロール)、`examples/MSX2PIC.SL` (SCREEN 5 の絵のファイル `PIC.SC5` を `VDP_BLOAD` で読む)。
+
+**画像のファイルを読む (`VDP_BLOAD`):**
+
+- `R = VDP_BLOAD(0, "PIC.SC5", 1);` — ファイルの番号 0 で `PIC.SC5` を開き、ページ 1 へ読み、閉じます。f には、ほかで開いていない番号 (0〜7) を渡してください。
+- ファイルの頭の番地 (BSAVE の始め・終わり) を、ページの中の番地として読みます。SCREEN 5 の 1 枚は `BSAVE "X.SC5",0,&H69FF,S`、パレットの表まで含めた形は `&H7FFF` まで、SCREEN 8 の 1 枚は `&HD3FF` まで。ページの終わり (SCREEN 5 は 7FFFH、8 は FFFFH) より先のバイトは読み捨てます。
+- 戻り値: 0 = 読めた、1 = 開けない、2 = BSAVE の形でない、3 = 途中で読めない (そこまでは書いてある)、4 = 描けない (MSX1・SCREEN 5・8 でない・p が範囲の外。ファイルは開かない)。
+- ファイルの中のパレットの表は、パレットに掛けません。
+- 速さ: SCREEN 5 の 1 枚 (26.5KB) で、MSX2 で約 3.3 秒・turbo R で約 1.5 秒 (openMSX のフロッピーで測った値。ディスクの読みが律速)。
+- msxrom では使えません (ファイルの関数が無いため。組むとアセンブルで止まります)。
 - 各ページの 212 行より下 (SCREEN 5 のページ 0・SCREEN 8 のページ 1 の 212〜255 行など) には、BIOS のスプライトの表・パレットの表があります。`VDP_CLS` はここを消しません。`VDP_BFILL` などでここに描くと、スプライトが崩れて見えることがあります。
 - SCREEN 5〜8 のスプライト (`MSXGRP.LIB`・`libmsx_spdrv`) はまだ使えません (SCREEN 1・2 向けです)。
 - VDP のポート (98H〜9BH) に直に書きます。BIOS を通さないので、スロットは替わりません。

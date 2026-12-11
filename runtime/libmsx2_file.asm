@@ -1312,3 +1312,207 @@ RET
 .none
 LD HL,$FFFF
 RET
+
+
+; @name VDP_BLOAD
+; @resident shared
+; @param_count 3
+; @calls FWORK,FOPEN,FREAD,FCLOSE,VDPBASE
+; @works VDPBLF:2,VDPBLNAME:2,VDPBLHDR:8,VDPBLBUF:128,VDPBLCUR:2,VDPBLEND:2,VDPBLPEND:2,VDPBLBASE:2,VDPBLHI:1,VDPBLN:2,VDPBLGOT:2,VDPBLRET:2,VDPBLW:1
+; VDP_BLOAD(f, name, p): BASIC の BSAVE "name",始め,終わり,S で作ったファイルを、ファイルの番号 f で開いて、
+; SCREEN 5・8 のページ p の「始め〜終わり」の番地へ読み、閉じる。ページの終わり (SCREEN 5 は 7FFFH、8 は FFFFH)
+; より先のバイトは読み捨てる。戻り値: 0 = 読めた、1 = 開けない、2 = BSAVE の形でない、3 = 途中で読めない
+; (そこまでは書いてある)、4 = 描けない (MSX1・SCREEN 5・8 でない・p が範囲の外。ファイルは開かない)。
+; 長さ (終わり − 始め + 1) は 65536 になりうるので持たず、「終わり − 今の番地」で数え、終わりの番地を書いたら止める。
+; VRAM の番地は 16KB の境ごとに決め直す (R#14 へ繰り上がるかに頼らない)。FREAD (BDOS) は呼ばれたときの割り込みの
+; 許しのまま呼び、VRAM に書く間 (128 バイトまで) だけ割り込みを止める
+LD (VDPBLF),HL
+LD (VDPBLNAME),DE
+CALL VDPREADY
+JP C,.r4
+LD A,B
+OR A
+JP NZ,.r4
+LD A,(VDPYMAX+1)        ; ページの数 − 1
+CP C
+JP C,.r4
+LD A,($FCAF)
+CP 8
+JR Z,.s8
+LD A,C                  ; SCREEN 5: ページ p は p × 8000H から。A16 = p / 2、下の 16 ビットの頭 = (p AND 1) × 8000H
+SRL A
+LD (VDPBLHI),A
+LD A,C
+AND 1
+RRCA
+LD H,A
+LD L,0
+LD (VDPBLBASE),HL
+LD HL,$7FFF
+JR .pg
+.s8
+LD A,C                  ; SCREEN 8: ページ p は p × 10000H から
+LD (VDPBLHI),A
+LD HL,0
+LD (VDPBLBASE),HL
+LD HL,$FFFF
+.pg
+LD (VDPBLPEND),HL
+LD HL,(VDPBLF)
+LD DE,(VDPBLNAME)
+LD BC,1
+CALL FOPEN
+LD A,H
+OR L
+JP NZ,.r1
+LD HL,(VDPBLF)          ; 頭の 7 バイト: FEH・始め・終わり・実行の番地
+LD DE,VDPBLHDR
+LD BC,7
+CALL FREAD
+LD DE,7
+OR A
+SBC HL,DE
+JP NZ,.r2
+LD A,(VDPBLHDR)
+CP $FE
+JP NZ,.r2
+LD HL,(VDPBLHDR+3)
+LD (VDPBLEND),HL
+LD DE,(VDPBLHDR+1)
+LD (VDPBLCUR),DE
+OR A
+SBC HL,DE
+JP C,.r2                ; 終わり < 始め
+.loop
+LD HL,(VDPBLEND)        ; 終わり − 今 (= 残り − 1)
+LD DE,(VDPBLCUR)
+OR A
+SBC HL,DE
+LD A,H
+OR A
+JR NZ,.full
+LD A,L
+CP 127
+JR NC,.full
+INC HL                  ; 残りが 128 より少ない
+JR .n
+.full
+LD HL,128
+.n
+LD (VDPBLN),HL
+LD B,H
+LD C,L
+LD HL,(VDPBLF)
+LD DE,VDPBLBUF
+CALL FREAD
+LD A,H                  ; FFFFH = 読めない
+AND L
+INC A
+JP Z,.r3
+LD A,H
+OR L
+JP Z,.r3                ; ファイルが短い
+LD (VDPBLGOT),HL
+CALL .put
+LD HL,(VDPBLGOT)
+LD DE,(VDPBLN)
+OR A
+SBC HL,DE
+JP NZ,.r3               ; 読めたのが足りない
+LD HL,(VDPBLEND)        ; 終わり − 今 = 読んだ数 − 1 なら、終わりまで書いた
+LD DE,(VDPBLCUR)
+OR A
+SBC HL,DE
+LD DE,(VDPBLN)
+DEC DE
+OR A
+SBC HL,DE
+JP Z,.r0
+LD HL,(VDPBLCUR)
+LD DE,(VDPBLN)
+ADD HL,DE
+LD (VDPBLCUR),HL
+JR .loop
+.r0
+LD HL,0
+JR .close
+.r2
+LD HL,2
+JR .close
+.r3
+LD HL,3
+.close
+LD (VDPBLRET),HL
+LD HL,(VDPBLF)
+CALL FCLOSE
+LD HL,(VDPBLRET)
+RET
+.r1
+LD HL,1
+RET
+.r4
+LD HL,4
+RET
+; 読んだ VDPBLGOT バイトのうち、ページの終わりまでの分を、今の番地から VRAM に書く
+.put
+LD HL,(VDPBLPEND)
+LD DE,(VDPBLCUR)
+OR A
+SBC HL,DE               ; ページの終わり − 今
+RET C                   ; 今がページの外
+LD BC,(VDPBLGOT)
+DEC BC
+PUSH HL
+OR A
+SBC HL,BC
+POP HL
+JR C,.part              ; ページの終わりが、読んだ分の途中
+LD A,(VDPBLGOT)
+JR .w
+.part
+LD A,L
+INC A
+.w
+LD (VDPBLW),A           ; 書く数 (1〜128)
+CALL VDPENTER
+CALL VDPWAITCE
+LD HL,(VDPBLBASE)
+LD DE,(VDPBLCUR)
+ADD HL,DE
+EX DE,HL                ; DE = VRAM の番地の下 16 ビット (ページの中なので繰り上がらない)
+LD HL,VDPBLBUF
+LD A,(VDPBLW)
+LD B,A
+CALL .addr
+.byte
+LD A,(HL)
+OUT ($98),A
+INC HL
+INC DE
+LD A,D                  ; 16KB の境を越えたら、番地を決め直す
+AND $3F
+OR E
+CALL Z,.addr
+DJNZ .byte
+JP VDPLEAVE
+; 書く番地を DE (下 16 ビット) と VDPBLHI (A16) に決める (DI の中)。A・C が変わる
+.addr
+LD A,D
+RLCA
+RLCA
+AND 3
+LD C,A
+LD A,(VDPBLHI)
+ADD A,A
+ADD A,A
+OR C
+OUT ($99),A
+LD A,$8E                ; R#14 = A16〜A14
+OUT ($99),A
+LD A,E
+OUT ($99),A
+LD A,D
+AND $3F
+OR $40                  ; 書く
+OUT ($99),A
+RET
