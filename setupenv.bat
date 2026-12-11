@@ -119,7 +119,6 @@ echo setupenv finished.
 if "%SKIPPED%"=="1" echo Some optional items were skipped (see the Warning lines above).
 echo.
 echo Next: install.bat
-call :PAUSE_IF_CLICKED
 exit /b 0
 
 :FAIL
@@ -128,11 +127,6 @@ echo Error: %WHAT%
 echo setupenv stopped. Fix the problem above and run setupenv again.
 cd /d "%ROOT%"
 if exist temp rmdir /s /q temp
-call :PAUSE_IF_CLICKED
+REM Pause on errors only, as before, so the message can be read when started by double-clicking.
+pause
 exit /b 1
-
-REM Keep the window open when started by double-clicking in Explorer.
-:PAUSE_IF_CLICKED
-echo %CMDCMDLINE% | find /i "/c" >nul
-if not errorlevel 1 pause
-exit /b 0
