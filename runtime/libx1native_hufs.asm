@@ -83,6 +83,10 @@ RET                             ; AND の結果で Cy = 0
 ; @calls WAIT_FDC_BUSY_HUFS
 LD      BC, $0FF8
 OUT     (C), A
+LD      A, 20                   ; 約 80µs (4MHz) 待つ。MB8877 は命令を受けてから BUSY を立てるまで遅れがある
+.fdc_cmd_hufs_1:
+DEC     A
+JR      NZ, .fdc_cmd_hufs_1
 JP      WAIT_FDC_BUSY_HUFS
 
 

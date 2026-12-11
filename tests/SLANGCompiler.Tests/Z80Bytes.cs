@@ -17,6 +17,8 @@ internal sealed class Z80Bytes
     public bool PV;
     /// <summary>EI を通った数</summary>
     public int EiCount;
+    /// <summary>動かした命令の数 (Call の中。OnCall で済ませた CALL は 1 つと数える)</summary>
+    public long Steps;
     /// <summary>割り込みを止めたまま続けて動かした命令の数の、いちばん長い所 (Call の中)</summary>
     public int LongestDi;
     /// <summary>LD A,I の P/V を、IFF の代わりに 0 にするか (NMOS の Z80 の、LD A,I の最中に割り込みを受けたときのまね)</summary>
@@ -60,6 +62,7 @@ internal sealed class Z80Bytes
             if (SP == sp0 && PC == 0) return null;
             if (Iff) diRun = 0; else if (++diRun > LongestDi) LongestDi = diRun;
             var pc = PC;
+            Steps++;
             if (!Step()) return pc;
         }
     }
@@ -207,6 +210,10 @@ internal sealed class Z80Bytes
                             A = 0; S = false; Z = true;
                             PV = Iff && !(LdAiMisses?.Invoke() ?? false);
                             return true;
+                        case 0x78:                                                             // IN A,(C) (ポートは BC の 16 ビット)
+                            A = In!(BC) & 0xFF; S = (A & 0x80) != 0; Z = A == 0;
+                            return true;
+                        case 0x79: Out!(BC, A); return true;                                   // OUT (C),A (ポートは BC の 16 ビット)
                         case 0xB3:                                                             // OTIR
                             do { Out!(C, Read(HL)); HL = HL + 1 & 0xFFFF; B = B - 1 & 0xFF; } while (B != 0);
                             Z = true;
