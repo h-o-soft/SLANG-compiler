@@ -103,8 +103,8 @@ scripts/build-hubasic-wasm.sh out/hubasic-wasm
 - `LICENSE`・`LICENSE-APACHE-2.0.txt`: ライセンスの表示 (`runtime/libfloat.asm` は Apache License 2.0、ほかは `LICENSE` を参照してください)。
   バンドルを配布するときや、ほかのプロジェクトに取り込むときは、この 2 つのファイルも一緒に置いてください。
 - `testdata/`: HuBASIC のテスト用のプログラム 5 本 (HELLO・GRAPH・MUSIC・FLOAT・FILEIO) の `.BAS`・`.SL`・`.bin`・`.LST`・`.d88`。
-  同じリビジョンの hubasic2sl・slangbuild (`--emit disk`)・slangc で作成したもので、ブラウザ側のツールの出力と比較するために使います
-  (D88 は日付が 0 なので、同じ入力からは同じバイト列になります)。FILEIO はファイルの命令を使う例で、`x1native_hufs` のディスクに
+  同じリビジョンの hubasic2sl・slangbuild (`--emit disk`)・slangc で作成したもので、ブラウザ側のツールの出力と比較するために使います。
+  D88 は日付が 0 なので、同じ入力からは同じバイト列になります。FILEIO はファイルの命令を使う例で、`x1native_hufs` のディスクに
   `FILEIO.GREET.TXT` を `--hufs-add GREET.TXT=…,text` で追加しています。
 - `testdata/slang/`: X1Pen の SLANG タブ用 (`x1` の env) のサンプル (`examples/x1pen`) の `.SL` と、それを slangbuild・AILZ80ASM でビルドした `.ASM`・`.bin`
 - `manifest.json`: 次の情報を含みます。
@@ -118,8 +118,8 @@ scripts/build-hubasic-wasm.sh out/hubasic-wasm
   - slangc のバージョン (`slangcVersion`)、バンドルのすべてのファイルの `files` (path・sha256・size)
 
 スクリプトは、作成したバンドルが manifest と一致しているか (ファイルの一覧・サイズ・sha256・testdata) を最後に確認します。
-特定の SHA からバンドルを作成するときは、`git worktree add <一時ディレクトリ> <SHA>` を実行し、その中のスクリプトを実行します
-(一時ディレクトリには AILZ80ASM がないので、`AILZ80ASM_PATH` で指定します)。
+特定の SHA からバンドルを作成するときは、`git worktree add <一時ディレクトリ> <SHA>` を実行し、その中のスクリプトを実行します。
+一時ディレクトリには AILZ80ASM がないので、`AILZ80ASM_PATH` で指定してください。
 
 wasm とランタイムは、同じ SHA から作成した一式をまとめて使ってください (`dirty: true` の一式は使わないでください)。SLANG のコンパイラとアセンブラに渡す値は、現在の slangc・slangbuild と同じにします。
 コンパイラには `ENV_TYPE`・`OS_TYPE` (定義済みの定数)、`defines`、`defaultOrg` を、アセンブラには `OS_TYPE`・`ENV_TYPE` と `defines` を渡します。
@@ -185,16 +185,16 @@ const sv = JSON.parse(slang.Version());                           // { slangc, i
 
 変換した SLANG は、MAIN の最初で `BAS_ABI_<n>();` を呼びます。これは何もしない関数で、増える命令は 4 バイトです。
 ランタイム (`runtime/libx1_basic.asm`) には、同じ番号の `BAS_ABI_<n>` が 1 つだけあります。
-番号の異なる組み合わせ (古い変換の出力と新しいランタイム、またはその逆) を混ぜると、アセンブル時に未定義のラベルのエラーになって停止します
-(slangc は未知の関数をそのまま CALL にするので、エラーになるのはアセンブル時です)。
+番号の異なる組み合わせ (古い変換の出力と新しいランタイム、またはその逆) を混ぜると、アセンブル時に未定義のラベルのエラーになって停止します。
+slangc は未知の関数をそのまま CALL にするので、エラーになるのは変換やコンパイルの時点ではなく、アセンブルの時点です。
 
 - 検出できるのは番号の違いだけです。この番号を導入する前の出力や、番号は同じでもコミットが異なる組み合わせでは停止しません。変換の出力とランタイムは、同じ SHA のものを組み合わせて使ってください。
 - 変換の出力とランタイムの間の取り決め (関数の引数・戻り値の意味、ワークエリア・バッファの構造、呼び出し順の前提) を変えた場合は、
   ランタイムの `@name BAS_ABI_<n>` と `SlangBackend.BasAbi` の番号を一緒に 1 つ上げます (迷ったら上げてください)。
   ランタイムの内部だけの修正 (変換の出力が前提にしていない動作を HuBASIC に合わせる、など) では上げません。
 - この番号は、ブラウザ向けのバンドルの `manifest.json` の `basAbi` と、wasm の `Version()` の `basAbi` にも出力されます。
-- ファイルの命令を使う出力 (`x1native_hufs`) は、続けて `BAS_FABI_<n>();` も呼びます (ランタイムは `runtime/libx1_basic_file.asm`、
-  番号は `SlangBackend.BasFileAbi` と manifest の `basFileAbi`)。ファイルを使わない出力には含まれません。
+- `x1native_hufs` 向けの出力 (ファイルの命令を使うプログラムか、`--env x1native_hufs` を指定したもの) は、続けて `BAS_FABI_<n>();` も呼びます
+  (ランタイムは `runtime/libx1_basic_file.asm`、番号は `SlangBackend.BasFileAbi` と manifest の `basFileAbi`)。それ以外の環境向けの出力には含まれません。
 
 ## 変数と値
 
@@ -264,8 +264,8 @@ KEYLIST n・KLIST n・KMODE n   (X1turbo の形。何もしない。0 以外は 
   式の中の数は 0〜65535 です。変数を使った式や小数 (`CLEAR 57342.9`、`CLEAR 5E4`) は error HB0317)。`CLEAR 番地` が 2 つ以上ある場合は、最も小さいアドレスを使います。
   変換したプログラムは $1000 から配置するので、$1000 より前のアドレスは error HB0317 です。ビルド後のサイズの検査 (`--emit` と `--check-bin`) で、
   プログラムの末尾がそのアドレスを超えた場合は、error HB0318 で停止します (ブラウザでは `CheckLayoutClear`)。
-- `POKE@`・`PEEK@` は I/O 空間 (テキスト VRAM `&H3000`〜・アトリビュート `&H2000`〜 など) を読み書きします。値は 0〜255 です (範囲外は Illegal function call。`POKE` も同じです。
-  HuBASIC と同じく、値は先に 16 ビットでラップアラウンドするので、`-65535` は 1 として書き込まれます)。
+- `POKE@`・`PEEK@` は I/O 空間 (テキスト VRAM `&H3000`〜・アトリビュート `&H2000`〜 など) を読み書きします。値は 0〜255 で、範囲外は Illegal function call です (`POKE` も同じです)。
+  HuBASIC と同じく、値は先に 16 ビットでラップアラウンドするので、`-65535` は 1 として書き込まれます。
 - `TIME` はサブ CPU の時計で数える秒数です (`CALL` で機械語を実行している間も進みます)。
 - `PRINT USING` は数値の書式だけに対応しています (`# . + - **` と `,` の区切り)。`PRINT#0` は制御コードも文字として表示する画面への出力、`PRINT#n` (n は 1〜15) はファイルへの出力です (後述の「ファイルの命令」を参照)。
 - `WIDTH` の 2 つ目以降の引数 (`WIDTH 40,25,0,1` のような X1turbo の形式) には、数値の定数だけを書けます。画面は常に 25 行で、行数が 25 の場合は
@@ -432,8 +432,8 @@ FILES [ディスクリプタ]   DEVI$ ディスクリプタ,レコード,文字�
   (Hu-BASIC では Device offline (73)・Out of tape (27)・Bad screen mode (25) など)。
 - 開いているファイルがあるときに、`DEVO$` でレコード 0〜31 (IPL・FAT・ディレクトリ) に書き込むと Already open です (Hu-BASIC では書き込みます)。
   開いているファイルが持っている FAT・ディレクトリのコピーと食い違い、ディスクを壊すおそれがあるため、エラーにしています。
-- `FILES` の空きクラスタの数は、FAT の 2〜79 番の空きを数えます。Hu-BASIC は FAT の 0〜127 番の 0 を数えます (Hu-BASIC でフォーマットした
-  ディスクと、hubasic2sl で作成したディスクは、80〜127 番が埋まっているので、同じ数になります)。
+- `FILES` の空きクラスタの数は、FAT の 2〜79 番の空きを数えます。Hu-BASIC は FAT の 0〜127 番の 0 を数えます。Hu-BASIC でフォーマットした
+  ディスクと、hubasic2sl で作成したディスクは、どちらも 80〜127 番が埋まっているので、同じ数になります。
 - ランダムファイルへの `PRINT#`・`WRITE#` は Bad file mode です (Hu-BASIC ではレコードのバッファに書き込みます)。
 - `FIELD` で重なった変数どうしを、`MID$` の文や `LSET`・`RSET` の左辺と右辺に使うと、結果が異なることがあります。Hu-BASIC はバッファ上で
   1 バイトずつコピーするので、コピーした文字をさらにコピーします。たとえば `FIELD #1,6 AS A$:FIELD #1,6 AS B$:LSET A$="ABCDEF":MID$(A$,2)=B$` は、Hu-BASIC では
@@ -467,8 +467,8 @@ FILES [ディスクリプタ]   DEVI$ ディスクリプタ,レコード,文字�
     (HuBASIC は Format over)。書式に数値の欄がない場合、HuBASIC は Illegal function call ですが、変換したプログラムは値を通常どおり表示します。
   - `RANDOMIZE` の後の乱数の並びは HuBASIC と異なります。
 - プログラムの流れ
-  - 引数のない `CLEAR` の後の `WEND`・`UNTIL` は、HuBASIC では WEND without WHILE・UNTIL without REPEAT ですが、hubasic2sl ではループを続けます
-    (WHILE・REPEAT の戻り先は変換時に決めているためです)。
+  - 引数のない `CLEAR` の後の `WEND`・`UNTIL` は、HuBASIC では WEND without WHILE・UNTIL without REPEAT ですが、hubasic2sl ではループを続けます。
+    WHILE・REPEAT の戻り先を変換時に決めているためです。
   - `CLEAR 番地` で、HuBASIC では低すぎる (Illegal function call。`&H8000` など) か高すぎる (Out of memory。`&HFFFF`) とされるアドレスでも、
     変換したプログラムが収まれば通ります。
   - `DEFINT` などはプログラム全体に効きます (HuBASIC では、その命令を実行した時点から有効です)。型の接尾辞がなく、DEFxxx で指定した頭文字の変数を、それより前の行で使っていると、hubasic2sl は warning HB0411 を出します。
