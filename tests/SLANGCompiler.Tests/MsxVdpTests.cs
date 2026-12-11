@@ -26,7 +26,7 @@ public class MsxVdpTests
         " ORG $0100\n"
         + string.Concat(Pieces.Select(n => Msx2TrampolineTests.Fragment("libmsx_vdp.asm", n)))
         + "VDPEXITHOOK:\n LD (M2EXITVDP),HL\n RET\nM2EXITVDP: DW 0\n"
-        + "VDPVER: DB 0\nVDPLOP: DB 0\nVDPIFF: DB 0\nVDPCMDB: DS 15\nVDPYMAX: DW 0\nVDPARG: DS 8\n"
+        + "VDPVER: DB 0\nVDPLOP: DB 0\nVDPIFF: DB 0\nVDPR8: DB 0\nVDPCMDB: DS 15\nVDPYMAX: DW 0\nVDPARG: DS 8\n"
         + "VDPARG2: DS 12\nVDPI0: DW 0\nVDPI1: DW 0\nVDPLIM: DW 0\n"
         + "VDPLNX: DW 0\nVDPLNY: DW 0\nVDPLARG: DB 0\nVDPLX: DW 0\nVDPLY: DW 0\nVDPLE: DW 0\nVDPLN: DW 0\n"
         + "VDPBOX: DS 8\nVDPPTR: DW 0\nVDPROWS: DW 0\nVDPRB: DW 0\nVDPSTRIDE: DW 0\nVDPXSKIP: DW 0\n"
@@ -146,10 +146,11 @@ public class MsxVdpTests
         public int Rdslt;   // RDSLT を呼んだ数
         public int Misses;  // LD A,I の P/V を 0 にする回数
 
-        public Rig(int ver, int scr, bool init = true)
+        public Rig(int ver, int scr, bool init = true, int rg8sav = 0x08)
         {
             Bin.CopyTo(Mem, 0x0100);
             Mem[0xFCAF] = (byte)scr;
+            Mem[0xFFE7] = (byte)rg8sav;     // RG8SAV (R#8 の控え)
             Mem[0xFCC1] = 0x80;
             Mem[0xFAF8] = SubSlot;
             Z80Bytes? cpu = null;
@@ -238,6 +239,14 @@ public class MsxVdpTests
         Assert.Equal(0, r.Byte("VDPLOP"));
         Assert.Equal(r.S["VDPRESTORE"], r.Word("M2EXITVDP"));
         Assert.Equal(0, r.V.PortBytes);
+    }
+
+    /// <summary>始まりの処理で、RG8SAV (R#8 の控え) を覚える (終わるときに戻すため)</summary>
+    [SkippableFact]
+    public void Init_RemembersRg8sav()
+    {
+        var r = new Rig(1, 0, rg8sav: 0x5A);
+        Assert.Equal(0x5A, r.Byte("VDPR8"));
     }
 
     // --- #MODULE の中だけで使うとき (始まりの処理が走らない) ---
@@ -915,13 +924,30 @@ public class MsxVdpTests
         r.Mem[0xFFF6] = r.Mem[0xFFFB] = r.Mem[0xFFFC] = 0x55;
         r.Cpu.A = 0;
         r.Run("VDPRESTORE", true);
-        var expect = new List<(int, int)> { (46, 0), (23, 0) };
+        var expect = new List<(int, int)> { (8, 0x08), (46, 0), (23, 0) };
         if (ver >= 2) expect.AddRange(new[] { (26, 0), (27, 0) });
         Assert.Equal(expect, r.V.Writes);
         Assert.Equal(0, r.Mem[0xFFF6]);
         Assert.Equal(ver >= 2 ? 0 : 0x55, r.Mem[0xFFFB]);
         Assert.Equal(ver >= 2 ? 0 : 0x55, r.Mem[0xFFFC]);
         Assert.Empty(r.Calslt);
+    }
+
+    /// <summary>
+    /// R#8 は始まりの値に戻す (SET_VDP_REG(8, …) でスプライトを消した (SPD) まま終わっても、次のプログラムに残さない)。
+    /// RG8SAV も戻すので、この後の CHGMOD が RG8SAV から R#8 を作っても始まりの値になる
+    /// </summary>
+    [SkippableTheory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void Restore_BeforeMode_PutsBackR8(int ver)
+    {
+        var r = new Rig(ver, 5, rg8sav: 0x08);
+        r.Mem[0xFFE7] = 0x0A;               // プログラムが SPD を立てた
+        r.Cpu.A = 0;
+        r.Run("VDPRESTORE", true);
+        Assert.Equal((8, 0x08), r.V.Writes[0]);
+        Assert.Equal(0x08, r.Mem[0xFFE7]);
     }
 
     [SkippableFact]
