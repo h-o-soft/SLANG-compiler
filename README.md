@@ -103,23 +103,28 @@ WIDTH関数が正常に動作し、文字表示について高速化されます
 
 ## x1native ( SHARP X1 native - OS なし環境 )
 
-OS (LSX-Dodgers / S-OS) に依存せず X1 hardware を直接叩く環境です。 cassette tape (`.tap` / `.wav`) でのゲーム配布を主目的とした最小構成で、 text VRAM 直接書き込み + sub CPU `$1900` polling での key 入力、 CRTC 初期化 + WIDTH / LOCATE / SCREEN / HOME / CLEAR + scroll、 graphics (GRDISP / GRCLS)、 PSG (CTC IM2 vector + 高位 RAM ISR trampoline) に対応します。
+OS (LSX-Dodgers / S-OS) を使わずに、X1 のハードウェアを直接操作する環境です。カセットテープ (`.tap` / `.wav`) でゲームを配布することを主な目的とした最小限の構成で、次の機能に対応しています。
 
-file I/O は linker error で reject されます (= 必要なら `lsx` / `sosx1` 環境を選択)。
+- テキスト VRAM への直接の書き込みと、サブ CPU (`$1900`) へのポーリングによるキー入力
+- CRTC の初期化と、WIDTH / LOCATE / SCREEN / HOME / CLEAR、スクロール
+- グラフィック (GRDISP / GRCLS)
+- PSG (CTC による IM2 割り込みと、RAM の高位アドレスに置いた中継ルーチンを使います)
 
-`slangbuild --emit tape` で X1 cassette tape (`.tap` + optional `.wav`) を生成、 X1 標準 IPL 経由で OS なし auto boot します。 多段 cassette tape ロード (`MTREAD` / `MTREADJP` runtime API + `#MODULE` overlay の自動連結) にも対応します。 詳細は [docs/X1.md](docs/X1.md) を参照してください。
+ファイルの入出力はありません。使うとリンクエラーになります。ファイルが必要な場合は、`lsx` か `sosx1` 環境を使ってください。
+
+`slangbuild --emit tape` で X1 のカセットテープのイメージ (`.tap`、必要なら `.wav` も) を作成できます。このテープは、X1 の標準の IPL から OS なしで自動的に起動します。1 本のテープに収録したプログラムやデータを順に読み込む多段ロードにも対応しています。後続のデータはランタイムの `MTREAD` / `MTREADJP` で読み込み、`#MODULE` のオーバーレイはビルド時に同じテープイメージへ自動的に連結されます。詳細は [docs/X1.md](docs/X1.md) を参照してください。
 
 ## x1native_slfs ( x1native + SLANG File System )
 
-`x1native` 環境をベースに、 ゲーム asset を 2D D88 disk image に packed file system として収納する **SLANG File System (SLFS)** を利用する環境です。 SLANG 側 API (`FS_READ_BY_ID` / `FS_SAVE_R` / `FS_SAVE_W`) で asset の読み込みと save area の read/write を行います。
+`x1native` 環境をベースに、ゲームのデータを 2D の D88 ディスクイメージに格納する独自のファイルシステム **SLANG File System (SLFS)** を使う環境です。SLANG のプログラムからは、`FS_READ_BY_ID` / `FS_SAVE_R` / `FS_SAVE_W` で、データの読み込みとセーブ領域の読み書きを行います。
 
-ホスト側ツール `slfs-pack` を同梱、 asset を D88 に pack するほか `list` / `info` / `extract` / `extract-main` / `extract-save` subcommand に対応します。 詳細は [docs/SLFS.md](docs/SLFS.md) を参照してください。
+ホスト側のツール `slfs-pack` を同梱しています。データを D88 に格納するほか、`list` / `info` / `extract` / `extract-main` / `extract-save` のサブコマンドがあります。詳細は [docs/SLFS.md](docs/SLFS.md) を参照してください。
 
 ## x1native_hufs ( x1native + Hu-BASIC と同じ形のディスク )
 
-`x1native` 環境をベースに、 Hu-BASIC (CZ-8FB01) と同じ形の 2D D88 ディスクを使う環境です。 作ったディスクは本物の Hu-BASIC や HuDisk でも一覧・読み書きできます。
+`x1native` 環境をベースに、Hu-BASIC (CZ-8FB01) と同じ形式の 2D D88 ディスクを使う環境です。作成したディスクは、Hu-BASIC や HuDisk でもファイルの一覧表示・読み書きができます。
 
-ディスクの作り方 (`slfs-pack hu`、 `slangbuild --emit disk --hufs-add`)、 ファイルを名前で読み書きする API (`FOPEN` / `FREAD` / `FWRITE` / `FDELETE` / `FRENAME` / `FFIRST` など)、 レコードを直に読み書きする `FRAWREAD` / `FRAWWRITE` があります。 hubasic2sl のファイル命令 (`OPEN` / `PRINT#` / `INPUT#` / `FIELD` / `GET` / `PUT` / `FILES` / `DEVI$` / `DEVO$` など) を使うプログラムも、 この環境で組み立てます。 詳細は [docs/HUFS.md](docs/HUFS.md) を参照してください。
+ディスクイメージは `slfs-pack hu pack` か `slangbuild --emit disk -E x1native_hufs` で作成します。slangbuild でファイルを追加する場合は、`--hufs-add` を指定します。プログラムからは、ファイルを名前で読み書きする関数 (`FOPEN` / `FREAD` / `FWRITE` / `FDELETE` / `FRENAME` / `FFIRST` など) と、レコードを直接読み書きする `FRAWREAD` / `FRAWWRITE` を使えます。hubasic2sl のファイル命令 (`OPEN` / `PRINT#` / `INPUT#` / `FIELD` / `GET` / `PUT` / `FILES` / `DEVI$` / `DEVO$` など) を使うプログラムも、この環境でビルドします。詳細は [docs/HUFS.md](docs/HUFS.md) を参照してください。
 
 ## sos ( S-OS )
 
@@ -331,11 +336,11 @@ DISK ROM Lite と似非DOS は `tools/romdisk/` に同梱しているので (リ
 
 ### msxlsx
 
-msx2 と同じ部品・同じ置き方の、互換のための名前です (env_type・os_type は前のまま 4・3)。前は LSX-Dodgers の MSX 版向けの別の環境でした。今の msxlsx は msx2 と同じなので、次の 3 点が前と変わります。
+以前のバージョンとの互換性のために残している環境名で、ライブラリもメモリの配置も msx2 と同じです。env_type と os_type は、以前と同じ 4 と 3 です。以前の msxlsx は LSX-Dodgers の MSX 版向けの別の環境でしたが、現在は msx2 と同じになったため、次の 3 点が以前と異なります。
 
-- `CONST ASM MSXROMADR` は書かなくてよくなりました。書いても使われません。プログラムはいつも 0100H から動きます。
-- `FSEEK(f, offset, 2)` (終わりから) は「終わり + offset (符号付き)」です。前の msxlsx (と lsx) は「終わり − offset」でした。
-- ファイルの関数は、MSX-DOS2・Nextor の上ではハンドルを使います (フォルダの中のファイルも開けます)。
+- `CONST ASM MSXROMADR` の指定は不要になりました。指定しても使われません。プログラムは常に 0100H から実行されます。
+- `FSEEK(f, offset, 2)` (ファイルの末尾から) の位置は「末尾 + offset (符号付き)」です。以前の msxlsx と lsx では「末尾 − offset」でした。
+- MSX-DOS2・Nextor では、ファイルの関数がファイルハンドルを使います。そのため、サブディレクトリ内のファイルも開けます。
 
 ## msxrom ( MSX )
 
@@ -345,14 +350,14 @@ MSXのROMカートリッジ用の環境です。
 
 RAM(WORK)は$C000からになります。
 
-- 初期値の付いた変数は、ROM の中の写しから、始まりで RAM (WORK) へ写します。書き換えられます。
-- slangbuild は、コード (ROM) が 4000H〜BFFFH (32KB) に、WORK とスタック (512 バイト) が C000H〜F37FH に収まるかを調べます。
-- キー入力: `INKEY(0)` は押されているキーがあれば読み、無ければ 0 (待ちません)。`INKEY(1 以上)` は押されるまで待ちます (BIOS の CHSNS・CHGET)。
-- 1 行入力 (`GETL`・`GETLIN`・`LINPUT`・`INPUT`) は、最大 80 字です。80 字の後の字は入らず、BEEP が鳴ります。BS で 1 字消え、ESC で取り消し (lsx と同じ戻り値) です。`LINPUT` は、打った字だけを返します (`GETLIN` と同じ)。
-- `LOCATE(x, y)` は、ほかの env と同じく 0 から数えます。前は 1 つずれていました。
-- `SCREEN(x, y)` は、画面の字を VRAM から読みます (SCREEN 0・1)。
-- `STRIG(n)` (トリガーのボタン) が使えます (msx2 の節と同じ)。
-- MSX2 の VDP の関数 (`VDP_CLS`・`VDP_PSET` など。msx2 の節の「MSX2 の VDP」) も使えます。終わるときの戻しはありません。
+- 初期値の付いた変数も RAM (WORK) に配置され、プログラムの開始時に ROM から初期値がコピーされます。そのため、これらの変数は実行中に書き換えられます。
+- slangbuild は、コード (ROM) が 4000H〜BFFFH (32KB) に、WORK とスタック (512 バイト) が C000H〜F37FH に収まるかを確認します。
+- キー入力: `INKEY(0)` は、押されているキーがあればその文字を返し、なければ待たずに 0 を返します。`INKEY(1 以上)` は、キーが押されるまで待ちます (BIOS の CHSNS・CHGET を使います)。
+- 1 行入力 (`GETL`・`GETLIN`・`LINPUT`・`INPUT`) は、最大 80 文字です。80 文字を超えて入力しようとすると、文字は入らずに BEEP が鳴ります。BS で 1 文字消え、ESC で入力を取り消します (戻り値は lsx と同じです)。`LINPUT` は `GETLIN` と同じ動作で、入力した文字列を指定した領域に格納し、文字数を返します。画面の同じ行に先に表示した文字 (プロンプトなど) は含みません。
+- `LOCATE(x, y)` の座標は、ほかの環境と同じく 0 から数えます。以前のバージョンでは 1 つずれていました。
+- `SCREEN(x, y)` は、画面の座標 (x, y) にある文字のコードを VRAM から読んで返します (SCREEN 0・1)。
+- `STRIG(n)` でトリガーボタンの状態を読めます (msx2 の節と同じ)。
+- MSX2 の VDP の関数 (`VDP_CLS`・`VDP_PSET` など。msx2 の節の「MSX2 の VDP」を参照) も使えます。ただし、msx2・msxlsx で行う終了時の VDP の後始末 (VDP コマンドの停止、スクロールのリセット、パレットの初期化など) は行いません。
 
 ## pc80mk2 (PC-8001mkII)
 
