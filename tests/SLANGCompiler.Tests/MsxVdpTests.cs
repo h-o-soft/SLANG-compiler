@@ -1,3 +1,5 @@
+using SLANGCompiler.Compilation;
+using SLANGCompiler.Runtime;
 using Xunit;
 
 namespace SLANGCompiler.Tests;
@@ -110,6 +112,7 @@ public class MsxVdpTests
         public readonly Z80Bytes Cpu;
         public readonly Dictionary<string, int> S = Sym.Value;
         public readonly List<(int Ix, int Iy)> Calslt = new();
+        public int Rdslt;   // RDSLT を呼んだ数
         public int Misses;  // LD A,I の P/V を 0 にする回数
 
         public Rig(int ver, int scr, bool init = true)
@@ -134,6 +137,7 @@ public class MsxVdpTests
                         case 0x000C:            // RDSLT (割り込みを止めて戻る)
                             Assert.Equal(0x80, c.A);
                             Assert.Equal(0x002D, c.HL);
+                            Rdslt++;
                             c.A = ver;
                             c.Iff = false;
                             return true;
@@ -198,10 +202,76 @@ public class MsxVdpTests
     public void Init_ReadsVersion_AndHooksRestore(int ver)
     {
         var r = new Rig(ver, 0);
-        Assert.Equal(ver, r.Byte("VDPVER"));
+        Assert.Equal(0x80 | ver, r.Byte("VDPVER"));
+        Assert.Equal(1, r.Rdslt);
         Assert.Equal(0, r.Byte("VDPLOP"));
         Assert.Equal(r.S["VDPRESTORE"], r.Word("M2EXITVDP"));
         Assert.Equal(0, r.V.PortBytes);
+    }
+
+    // --- #MODULE の中だけで使うとき (始まりの処理が走らない) ---
+
+    /// <summary>始まりの処理が走らなくても、初めに使うときに版を読む。戻しはつながない。割り込みの許しも保つ</summary>
+    [SkippableTheory]
+    [InlineData(1, true, 0)]
+    [InlineData(1, false, 0)]
+    [InlineData(3, true, 1)]
+    public void WithoutInit_ReadsVersionOnFirstUse_AndDoesNotHookRestore(int ver, bool iff, int misses)
+    {
+        var r = new Rig(ver, 5, init: false);
+        r.Misses = misses;
+        r.Run("VDP_PSET", iff, 1, 2, 3);
+        Assert.Equal(1, r.Rdslt);
+        Assert.Equal(0x80 | ver, r.Byte("VDPVER"));
+        Assert.Single(r.V.Commands);
+        r.Run("VDP_VSCROLL", iff, 8);
+        Assert.Equal(1, r.Rdslt);                    // 2 回目からは読まない
+        Assert.Contains((23, 8), r.V.Writes);
+        Assert.Equal(0, r.Word("M2EXITVDP"));
+    }
+
+    [SkippableFact]
+    public void WithoutInit_Msx1_ReadsOnce_AndDoesNothing()
+    {
+        var r = new Rig(0, 5, init: false);
+        r.Run("VDP_PSET", true, 1, 2, 3);
+        r.Run("VDP_VSCROLL", true, 1);
+        Assert.Equal(0, r.Run("VDP_POINT", true, 1, 2));
+        Assert.Equal(1, r.Rdslt);
+        Assert.Equal(0x80, r.Byte("VDPVER"));
+        Assert.Equal(0, r.V.PortBytes);
+    }
+
+    /// <summary>
+    /// 本体が VDP の関数を呼ばず、#MODULE だけが呼ぶプログラム: 始まりの処理 (版を読んで戻しをつなぐ) は本体に無く、
+    /// モジュールの写しは初めに使うときに版を読む。VDPVER などの WORK は本体の WORK にある (モジュールと同じ物を見る)
+    /// </summary>
+    [Fact]
+    public void ModuleOnly_MainHasNoVdpInit_AndModuleReadsVersionLazily()
+    {
+        var repo = TestTools.RepoRoot();
+        var dir = Path.Combine(Path.GetTempPath(), "slang_vdpmod_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "VMOD.SL");
+            File.WriteAllText(path, "MAIN()\n{\n    MSX_SCREEN(5);\n    DRAW();\n}\n\n#MODULE $8000\n\nDRAW()\n{\n    VDP_PSET(1, 2, 3);\n}\n\n#END\n");
+            var paths = new PathResolver(new List<string>(), new List<string> { repo });
+            using var log = new StringWriter();
+            var env = SlangCompilation.ResolveEnvironment("msx2", paths, log);
+            Assert.True(env != null, log.ToString());
+            var res = SlangCompilation.CompileFile(path, env.Value.Config, paths, new DiagnosticBag(), log);
+            Assert.True(res.Ok, log.ToString());
+
+            var main = res.MainAsm!;
+            Assert.DoesNotContain("VDPRESTORE", main);
+            Assert.DoesNotContain("VDPGETVER", main);
+            Assert.Matches(@"(?m)^VDPVER EQU \(__WORK__ \+ \d+\)", main);
+            var mod = Assert.Single(res.Overlays).Asm;
+            Assert.Contains("VDPGETVER:", mod);
+            Assert.Contains("CALL VDPGETVER", mod);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
     // --- 何もしない時 ---

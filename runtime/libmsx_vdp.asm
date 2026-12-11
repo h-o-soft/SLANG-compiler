@@ -16,14 +16,19 @@
 ; @resident shared
 ; @calls VDPEXITHOOK,VDPRESTORE
 ; @works VDPVER:1,VDPLOP:1,VDPIFF:1,VDPCMDB:15,VDPYMAX:2,VDPARG:8
-; VDPVER: メインの ROM の 002DH (0 = MSX1・1 = MSX2・2 = MSX2+・3 = turbo R)。VDPLOP: 論理演算 (VDP_LOGOP)。
+; VDPVER: 0 = まだ読んでいない。読んだら 80H + メインの ROM の 002DH (0 = MSX1・1 = MSX2・2 = MSX2+・3 = turbo R)。
+; VDPLOP: 論理演算 (VDP_LOGOP)。
 ; VDPIFF: 関数に入るときの割り込みの許し (1 = 許されていた)。VDPCMDB: R#32〜R#46 に書く 15 バイト
-; (SX・SY・DX・DY・NX・NY・CLR・ARG・CMD)。VDPYMAX: 今の画面のモードの y の上の端。VDPARG: X1・X2・Y1・Y2
+; (SX・SY・DX・DY・NX・NY・CLR・ARG・CMD)。VDPYMAX: 今の画面のモードの y の上の端。VDPARG: X1・X2・Y1・Y2。
+; 始まりの処理は、本体の ASM に入ったときだけ走る (#MODULE の中だけで使うと走らない)。版を読み、終わるときの
+; 戻しをつなぐ。#MODULE の中だけで使うときは、版は VDPGETVER が初めに使うときに読み、戻しはつながない
+; (つなぐと、別のモジュールに入れ替わった後に、そこへ飛ぶことがある)
 ; @init_code
 LD A,($FCC1)            ; EXPTBL (メインの ROM のスロット)
 LD HL,$002D
 CALL $000C              ; RDSLT (割り込みを止めて戻る)
 EI
+OR $80
 LD (VDPVER),A
 XOR A
 LD (VDPLOP),A
@@ -35,9 +40,40 @@ JP VDPEXITHOOK
 ; @name VDPBASE
 ; @resident shared
 ; @calls VDPWORK
-; 中の下回り。VDPENTER (割り込みの許しを覚えて DI)・VDPLEAVE (覚えた許しに戻して RET)・VDPREADY (描けるか)・
+; 中の下回り。VDPGETVER (版)・VDPENTER (割り込みの許しを覚えて DI)・VDPLEAVE (覚えた許しに戻して RET)・VDPREADY (描けるか)・
 ; VDPWAITCE (コマンドの終わりを待つ)・VDPCMD (前のコマンドの終わりを待って VDPCMDB を R#32〜R#46 に書く)・
 ; VDPSTAT (状態レジスタを読む)・VDPCLIP (1 つの軸を切り詰める)・VDPCOLOR (色をモードに合わせる)
+
+; A = 版 (0 = MSX1・1 = MSX2・2 = MSX2+・3 = turbo R)、Z = MSX1。まだ読んでいなければ、メインの ROM の 002DH を
+; RDSLT で読んで VDPVER に覚える (割り込みの許しは元に戻す)。HL・DE・BC は変えない
+VDPGETVER:
+LD A,(VDPVER)
+OR A
+JR Z,.read
+AND $7F
+RET
+.read
+PUSH HL
+PUSH DE
+PUSH BC
+LD A,I
+JP PE,.on
+LD A,I
+.on
+PUSH AF                 ; P/V = 割り込みの許し
+LD A,($FCC1)            ; EXPTBL
+LD HL,$002D
+CALL $000C              ; RDSLT (割り込みを止めて戻る)
+OR $80
+LD (VDPVER),A
+POP AF
+JP PO,.di
+EI
+.di
+POP BC
+POP DE
+POP HL
+JR VDPGETVER
 
 ; 割り込みの許し (IFF) を VDPIFF に覚えて DI。A・F が変わる。NMOS の Z80 は LD A,I の最中に割り込みを受けると
 ; P/V が 0 に読めるので、2 回読んでどちらかが 1 なら許されていたとする
@@ -66,8 +102,7 @@ RET
 ; 描けるか。キャリー = 描けない (MSX1・SCREEN 5・8 でない)。描けるとき A = 画面のモード (5・8)、VDPYMAX を決める。
 ; HL・DE・BC は変えない
 VDPREADY:
-LD A,(VDPVER)
-OR A
+CALL VDPGETVER
 JR Z,.no
 LD A,($FCAF)            ; SCRMOD
 CP 5
@@ -224,8 +259,8 @@ RET
 ; A = 1 (画面のモードを戻した後): SUB-ROM の INIPLT でパレットを初めの色に戻す。
 ; 終わるときの道で呼ぶので、割り込みは許して戻る
 LD B,A
-LD A,(VDPVER)
-OR A
+LD A,(VDPVER)           ; (つなぐのは始まりの処理だけで、そのとき版を読んでいる)
+AND $7F
 RET Z
 LD C,A
 LD A,B
@@ -288,8 +323,7 @@ RET
 ; @param_count 0
 ; @calls VDPBASE
 ; VDP_WAIT(): 動いている VDP コマンドの終わりを待つ。BIOS の VRAM の関数・MSX_SCREEN・SET_VDP_REG の前に使う
-LD A,(VDPVER)
-OR A
+CALL VDPGETVER
 RET Z
 CALL VDPENTER
 CALL VDPWAITCE
@@ -302,8 +336,7 @@ JP VDPLEAVE
 ; @calls VDPBASE
 ; VDP_PALETTE(n, r, g, b): パレット n (下の 4 ビット) を r・g・b (それぞれ下の 3 ビット、0〜7) にする。
 ; スタックは近い順に (戻り先), b, g, r, n
-LD A,(VDPVER)
-OR A
+CALL VDPGETVER
 RET Z
 LD HL,2
 ADD HL,SP
@@ -347,8 +380,7 @@ JP VDPLEAVE
 ; @param_count 0
 ; @calls VDPBASE
 ; VDP_PALINIT(): パレットを初めの色に戻す (SUB-ROM の INIPLT)
-LD A,(VDPVER)
-OR A
+CALL VDPGETVER
 RET Z
 CALL VDPENTER
 PUSH IX
@@ -396,8 +428,7 @@ JP VDPLEAVE
 ; @param_count 1
 ; @calls VDPBASE
 ; VDP_VSCROLL(y): 縦のスクロール (R#23 = y の下の 8 ビット)。どのモードでも効く
-LD A,(VDPVER)
-OR A
+CALL VDPGETVER
 RET Z
 CALL VDPENTER
 LD A,L
@@ -414,7 +445,7 @@ JP VDPLEAVE
 ; @calls VDPBASE
 ; VDP_HSCROLL(x): 横のスクロール (MSX2+ からの R#26・R#27)。x の下の 8 ビット (0〜255) だけ、画面を左へずらす。
 ; R#26 = (x + 7) / 8、R#27 = (−x) の下の 3 ビット。MSX2 では何もしない
-LD A,(VDPVER)
+CALL VDPGETVER
 CP 2
 RET C
 LD A,L
