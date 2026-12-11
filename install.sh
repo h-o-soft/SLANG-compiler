@@ -11,6 +11,7 @@
 #   --dry-run            実行せず "DRY: ..." を表示するだけ
 #   --verbose, -v        各ステップを stderr に出力
 #   --force, -f          確認 prompt を skip (= CI 等の非対話用)
+#   --no-tools-check     アセンブラ (AILZ80ASM) があるかの確かめを飛ばす (= --asm で渡す人・CI 用)
 #   --uninstall          アンインストールモードに切替
 #   --help, -h           この usage を表示
 #
@@ -29,9 +30,10 @@ CONFIG_DIR=""
 DRY_RUN=0
 VERBOSE=0
 FORCE=0
+TOOLS_CHECK=1
 
 usage() {
-  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -47,6 +49,7 @@ while [ $# -gt 0 ]; do
     --dry-run)     DRY_RUN=1; shift ;;
     --verbose|-v)  VERBOSE=1; shift ;;
     --force|-f)    FORCE=1; shift ;;
+    --no-tools-check) TOOLS_CHECK=0; shift ;;
     --uninstall)   ACTION=uninstall; shift ;;
     --help|-h)     usage; exit 0 ;;
     *)             echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -120,6 +123,19 @@ guard_path() {
   case "$p" in "." | "..") echo "Refusing relative path: '$p'" >&2; exit 1 ;; esac
 }
 
+# アセンブラがあるか: zip のフォルダの tools/AILZ80ASM、または PATH の上 ($CONFIG_DIR/tools の下を除く)
+has_assembler() {
+  [ -x tools/AILZ80ASM ] && return 0
+  found=$(command -v AILZ80ASM 2> /dev/null) || return 1
+  [ -n "$found" ] || return 1
+  found_dir=$(cd "$(dirname "$found")" 2> /dev/null && pwd -P) || return 1
+  replaced=$(cd "$CONFIG_DIR/tools" 2> /dev/null && pwd -P) || return 0   # まだ入れていない: 消される物は無い
+  case "$found_dir/" in
+    "$replaced"/*) return 1 ;;
+  esac
+  return 0
+}
+
 # ---- install ----
 do_install() {
   # sanity check は install 経路でだけ走らせる (= uninstall は配布 zip
@@ -135,6 +151,22 @@ EOF
       exit 1
     fi
   done
+
+  # アセンブラ (AILZ80ASM) は zip に入っていない (setupenv が tools/ に取る)。無いまま入れると、
+  # 組むときに初めて止まるので、ここで止めて打つ物を言う。PATH の上の物も数えるが、install が消して
+  # 入れ替える所 ($CONFIG_DIR/tools の下) にある物は数えない (前に入れたアセンブラを当てにすると、
+  # 入れた後に消える)
+  if [ "$TOOLS_CHECK" -eq 1 ] && ! has_assembler; then
+    cat >&2 <<EOF
+Error: AILZ80ASM (the assembler) is not in tools/.
+Run setupenv first in this folder, then run install again:
+  ./setupenv.sh        (Linux / macOS)
+  setupenv.bat         (Windows)
+(To install without the assembler, for example when you pass --asm to slangbuild,
+ use --no-tools-check.)
+EOF
+    exit 1
+  fi
 
   echo "Installing SLANG to:"
   echo "  Binaries:  $BINDIR"

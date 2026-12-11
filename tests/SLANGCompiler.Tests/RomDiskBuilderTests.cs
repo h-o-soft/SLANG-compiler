@@ -201,11 +201,12 @@ public class RomDiskBuilderTests
     }
 
     [Fact]
-    public void Tools_Missing_SaysSetupTools()
+    public void Tools_Missing_SaysTheyComeWithSlang()
     {
         var dir = Path.Combine(Path.GetTempPath(), "slang_romdisk_none_" + Guid.NewGuid().ToString("N"));
         var e = Assert.Throws<RomDiskException>(() => RomDiskBuilder.LoadTools(dir));
-        Assert.Contains("make setup-tools", e.Message);
+        Assert.Contains("come with SLANG in tools/romdisk", e.Message);
+        Assert.Contains("SLANG_ROMDISK_DIR", e.Message);
     }
 
     [Theory]

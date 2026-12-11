@@ -1,113 +1,138 @@
-ECHO OFF
+@echo off
+REM SLANG-compiler setup (Windows)
+REM
+REM Downloads the external tools that are not in the release zip, into tools\ and images\
+REM next to this script (the extracted zip folder, or the repo root):
+REM   required : NDC, HuDisk (.NET, ASCII-writable fork), AILZ80ASM (the assembler)
+REM   optional : S-OS boot disk (images\templates\SOSPROG.D88)
+REM              pseudo DOS for MSX 0.16 disk (images\dosformsx.dsk)
+REM The MSX ROM disk tools (tools\romdisk\) are bundled and are not downloaded here.
+REM
+REM Usage: setupenv.bat
+REM Run this BEFORE install.bat (install copies tools\ and images\ from this folder).
+REM Needs curl and tar (both come with Windows 10 1803 and later; tar also extracts .zip).
+REM This file is ASCII only, so cmd.exe reads it the same with any code page.
 
-REM �R�}���h�����邩�`�F�b�N
+setlocal
+cd /d "%~dp0"
+set "ROOT=%~dp0"
+set "TOOLPATH=%~dp0tools\"
+set "SKIPPED=0"
 
-SET CMDNAME=curl
-curl --version
-IF not %errorlevel%==0 goto ERROR
+where curl >nul 2>&1
+if errorlevel 1 ( set "WHAT=curl is not installed. Install curl and run setupenv again." & goto FAIL )
+where tar >nul 2>&1
+if errorlevel 1 ( set "WHAT=tar is not installed. Install tar (Windows 10 1803 or later has it) and run setupenv again." & goto FAIL )
 
-SET CMDNAME=unzip
-unzip -h
-IF not %errorlevel%==0 goto ERROR
-
-SET TOOLPATH=%~dp0tools\
-
-mkdir images
-mkdir images\templates
-mkdir tools
-
+if not exist images\templates mkdir images\templates
+if not exist tools mkdir tools
+if exist temp rmdir /s /q temp
 mkdir temp
 cd temp
 
-REM NDC���_�E�����[�h
-curl https://euee.web.fc2.com/tool/NDC0A08.ZIP -fsLO
-unzip -xo NDC0A08.ZIP
-DEL NDC0A08.ZIP
-copy NDC.exe %TOOLPATH%
-DEL NDC.exe
+REM ---- NDC (required: disk images for lsx / x1 / msx) ----
+curl -fsSL https://euee.web.fc2.com/tool/NDC0A08.ZIP -o NDC0A08.ZIP
+if errorlevel 1 ( set "WHAT=could not download NDC" & goto FAIL )
+tar -xf NDC0A08.ZIP
+if errorlevel 1 ( set "WHAT=could not extract NDC0A08.ZIP" & goto FAIL )
+copy /Y NDC.exe "%TOOLPATH%" >nul
+if errorlevel 1 ( set "WHAT=could not put NDC.exe in %TOOLPATH%" & goto FAIL )
+echo   done: NDC -^> tools\NDC.exe
 
-REM HuDISK���_�E�����[�h
-REM curl https://github.com/BouKiCHi/HuDisk/raw/master/HuDisk.exe -OL
-REM (ASCII�������݉\��)
-curl https://github.com/ho-ogino/HuDisk/raw/feature/write-ascii-mode/HuDisk.exe -OL
-IF not %errorlevel%==0 goto ERROR
-copy HuDisk.exe %TOOLPATH%
-DEL HuDisk.exe
+REM ---- HuDisk (required: S-OS / HuBASIC disks; ASCII-writable fork) ----
+curl -fsSL https://github.com/ho-ogino/HuDisk/raw/feature/write-ascii-mode/HuDisk.exe -o HuDisk.exe
+if errorlevel 1 ( set "WHAT=could not download HuDisk.exe" & goto FAIL )
+copy /Y HuDisk.exe "%TOOLPATH%" >nul
+if errorlevel 1 ( set "WHAT=could not put HuDisk.exe in %TOOLPATH%" & goto FAIL )
+echo   done: HuDisk -^> tools\HuDisk.exe
 
-REM AILZ80ASM���_�E�����[�h
-SET AILZNAME=AILZ80ASM.win-x64.v1.0.31.zip
-curl https://github.com/AILight/AILZ80ASM/releases/download/v1.0.31/%AILZNAME% -OL
-IF not %errorlevel%==0 goto ERROR
-unzip -xo %AILZNAME%
-copy AILZ80ASM.exe %TOOLPATH%
-DEL AILZ80ASM.exe
-DEL %AILZNAME%
+REM ---- AILZ80ASM (required: the assembler) ----
+set "AILZNAME=AILZ80ASM.win-x64.v1.0.31.zip"
+curl -fsSL https://github.com/AILight/AILZ80ASM/releases/download/v1.0.31/%AILZNAME% -o %AILZNAME%
+if errorlevel 1 ( set "WHAT=could not download AILZ80ASM" & goto FAIL )
+tar -xf %AILZNAME%
+if errorlevel 1 ( set "WHAT=could not extract %AILZNAME%" & goto FAIL )
+copy /Y AILZ80ASM.exe "%TOOLPATH%" >nul
+if errorlevel 1 ( set "WHAT=could not put AILZ80ASM.exe in %TOOLPATH%" & goto FAIL )
+echo   done: AILZ80ASM -^> tools\AILZ80ASM.exe
 
-REM (Old CP/M emulator cpm.exe is no longer downloaded; RunCPM is bundled
+REM (The old CP/M emulator cpm.exe is no longer downloaded; RunCPM is bundled
 REM under tools\runcpm\ instead. See tools\runcpm\README.md.)
 
-REM REM S-OS(X1)���_�E�����[�h
-REM ��I�I�� images\templates\SOSPROG.D88 �ɒu�� (= slangbuild --emit disk ��
-REM �Q�Ƃ��� pristine template�ALSX �� templates/ �p�^�[���Ɛ���)
-curl http://www.retropc.net/ohishi/s-os/SWXCV110.zip -OL
-unzip -xo SWXCV110.zip
-REM AUTOEXEC.BAT��ǉ�
-REN SWXCV110.d88 SOSPROG.D88
-%TOOLPATH%HuDisk SOSPROG.D88 -a ..\env\S-OS\AUTOEXEC.BAT --ascii
-copy SOSPROG.D88 ..\images\templates\
-DEL SOSPROG.D88
-DEL SWXCV110.zip
+REM ---- S-OS boot disk (optional: sos / sosx1 / sosmz2500 --emit disk) ----
+REM images\templates\SOSPROG.D88 is the pristine template slangbuild --emit disk copies from.
+curl -fsSL http://www.retropc.net/ohishi/s-os/SWXCV110.zip -o SWXCV110.zip
+if errorlevel 1 goto SOS_SKIP
+tar -xf SWXCV110.zip
+if errorlevel 1 goto SOS_SKIP
+if exist SOSPROG.D88 del SOSPROG.D88
+ren SWXCV110.d88 SOSPROG.D88
+if errorlevel 1 goto SOS_SKIP
+"%TOOLPATH%HuDisk.exe" SOSPROG.D88 -a ..\env\S-OS\AUTOEXEC.BAT --ascii
+if errorlevel 1 goto SOS_SKIP
+copy /Y SOSPROG.D88 ..\images\templates\ >nul
+if errorlevel 1 goto SOS_SKIP
+echo   done: S-OS disk -^> images\templates\SOSPROG.D88
+goto SOS_END
+:SOS_SKIP
+echo Warning: could not make the S-OS disk (images\templates\SOSPROG.D88). sos / sosx1 / sosmz2500 --emit disk need it. Run setupenv again later.
+set "SKIPPED=1"
+:SOS_END
 
-REM LSX-Dodgers�͓���t�H�[�}�b�g�̂��ߎ擾���ĉ��H���鎖���o���Ȃ�(NDC�ŃA�N�Z�X�s��)���ߑΉ����Ȃ�
-REM �ǂ��������̂��c�c
-REM curl https://github.com/tablacus/LSX-Dodgers/releases/download/1.55/ldsys155.zip -OL
-REM unzip ldsys155.zip
+REM LSX-Dodgers cannot be fetched and edited (its disk format is not readable by NDC), so it is not set up here.
 
-REM ����DOS for MSX���_�E�����[�h
-curl https://github.com/tablacus/dosformsx/releases/download/0.16/dosformsx_016.zip -OL
-unzip -xo dosformsx_016.zip
-REM AUTOEXEC.BAT��ǉ�
-%TOOLPATH%NDC P dosformsx.dsk 0 ..\env\LSX-Dodgers\AUTOEXEC.BAT
-copy dosformsx.dsk ..\images\
-DEL dosformsx.dsk
-DEL dos2formsx.dsk
-DEL dosformsx_016.zip
+REM ---- pseudo DOS for MSX 0.16 (optional: images\dosformsx.dsk with AUTOEXEC.BAT) ----
+curl -fsSL https://github.com/tablacus/dosformsx/releases/download/0.16/dosformsx_016.zip -o dosformsx_016.zip
+if errorlevel 1 goto DFM_SKIP
+tar -xf dosformsx_016.zip
+if errorlevel 1 goto DFM_SKIP
+"%TOOLPATH%NDC.exe" P dosformsx.dsk 0 ..\env\LSX-Dodgers\AUTOEXEC.BAT
+if errorlevel 1 goto DFM_SKIP
+copy /Y dosformsx.dsk ..\images\ >nul
+if errorlevel 1 goto DFM_SKIP
+echo   done: pseudo DOS for MSX disk -^> images\dosformsx.dsk
+goto DFM_END
+:DFM_SKIP
+echo Warning: could not make images\dosformsx.dsk (pseudo DOS for MSX 0.16). Run setupenv again later.
+set "SKIPPED=1"
+:DFM_END
 
-REM MSX の ROM ディスク (slangbuild --emit romdisk) 用: Tablacus DISK ROM Lite と似非DOS for MSX (どちらも MIT)。
-REM tools\romdisk\ に置く (リポジトリには入れない)。版を変えるときは SHA-256 も一緒に変える
-IF NOT EXIST ..\tools\romdisk mkdir ..\tools\romdisk
-curl -fsSL https://github.com/tablacus/TablacusDiskRomLite/releases/download/0.7.4.6/TablacusDiskRomLite_0_7_4_6.zip -o drl.zip
-certutil -hashfile drl.zip SHA256 | findstr /i "52010f00509a2de7dd09763a430536f73d67b022811836cc713efd8f53a87f3d" >NUL
-IF ERRORLEVEL 1 GOTO HASHERROR
-unzip -xo drl.zip DISKROM64K.BIN DISKROM64K32.BIN td24kb.dsk -d ..\tools\romdisk
-curl -fsSL https://github.com/tablacus/dosformsx/releases/download/0.27/dosformsx_027.zip -o dfm.zip
-certutil -hashfile dfm.zip SHA256 | findstr /i "a803dfc203a487b7b12ac6a678e55502771d0d2a2e5fb961097c84b4a18f284d" >NUL
-IF ERRORLEVEL 1 GOTO HASHERROR
-unzip -xo dfm.zip dosformsx.dsk -d ..\tools\romdisk
-curl -fsSL https://raw.githubusercontent.com/tablacus/TablacusDiskRomLite/53672d42c434b545649ccef818499d9ee781fbdd/LICENSE -o ..\tools\romdisk\LICENSE-TablacusDiskRomLite.txt
-certutil -hashfile ..\tools\romdisk\LICENSE-TablacusDiskRomLite.txt SHA256 | findstr /i "bbfe1e24d1785b3588592389ca2c5820e9a969e7fc5d096b6e0cf3859cfb59b4" >NUL
-IF ERRORLEVEL 1 GOTO HASHERROR
-curl -fsSL https://raw.githubusercontent.com/tablacus/dosformsx/b347c89a249d482d50d471260b877e69469a0e26/LICENSE -o ..\tools\romdisk\LICENSE-dosformsx.txt
-certutil -hashfile ..\tools\romdisk\LICENSE-dosformsx.txt SHA256 | findstr /i "a5656d6364c84476a6a95ebc98f4c26801ae56a81419a3f59ab43af1e373c351" >NUL
-IF ERRORLEVEL 1 GOTO HASHERROR
-DEL drl.zip
-DEL dfm.zip
+cd /d "%ROOT%"
+rmdir /s /q temp
 
-cd ..
-rmdir temp /q
+REM ---- WLA-DX (only for the banjo (Furnace) sound driver samples) ----
+where wla-z80 >nul 2>&1
+if errorlevel 1 goto WLA_NOTE
+where wlalink >nul 2>&1
+if errorlevel 1 goto WLA_NOTE
+echo   done: WLA-DX (wla-z80 / wlalink) is on PATH
+goto WLA_END
+:WLA_NOTE
+echo.
+echo Note: WLA-DX (wla-z80 / wlalink) is not on PATH.
+echo   It is only needed for the banjo (Furnace) sound driver samples (examples\X1_BANJO*).
+echo   Get it from https://github.com/vhelin/wla-dx and put it on PATH if you need it.
+:WLA_END
 
-EXIT /B
+echo.
+echo setupenv finished.
+if "%SKIPPED%"=="1" echo Some optional items were skipped (see the Warning lines above).
+echo.
+echo Next: install.bat
+call :PAUSE_IF_CLICKED
+exit /b 0
 
-:HASHERROR
-ECHO --------------------------------------------
-ECHO Error! SHA-256 mismatch (ROM disk tools)
-PAUSE
-cd ..
-EXIT /B 1
+:FAIL
+echo.
+echo Error: %WHAT%
+echo setupenv stopped. Fix the problem above and run setupenv again.
+cd /d "%ROOT%"
+if exist temp rmdir /s /q temp
+call :PAUSE_IF_CLICKED
+exit /b 1
 
-:ERROR
-ECHO             _________________
-ECHO --------------------------------------------
-ECHO Error! %CMDNAME%���C���X�g�[������Ă��܂���
-ECHO 
-PAUSE
+REM Keep the window open when started by double-clicking in Explorer.
+:PAUSE_IF_CLICKED
+echo %CMDCMDLINE% | find /i "/c" >nul
+if not errorlevel 1 pause
+exit /b 0

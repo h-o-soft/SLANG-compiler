@@ -176,7 +176,7 @@ createRelease() {
   cp ../../install.bat   .
   cp ../../uninstall.sh  .
   cp ../../uninstall.bat .
-  chmod +x install.sh uninstall.sh
+  chmod +x install.sh uninstall.sh setupenv.sh
 
   # RunCPM bundle (per-platform binary + CP/M utilities + wrapper)
   mkdir -p tools/runcpm/cpm
@@ -205,6 +205,12 @@ createRelease() {
     linux-x64)   cp ../../tools/mzd88-linux-x64    tools/mzd88     && chmod +x tools/mzd88 ;;
     win-x64)     cp ../../tools/mzd88-win-x64.exe  tools/mzd88.exe ;;
   esac
+
+  # MSX の ROM ディスクの道具 (slangbuild --emit romdisk。Tablacus DISK ROM Lite・似非DOS for MSX、
+  # どちらも MIT)。repo の tools/romdisk/ (ライセンスの文 2 つを含む) をそのまま入れる。
+  # 出典・SHA-256 は THIRD_PARTY_NOTICES.md
+  mkdir -p tools/romdisk
+  cp ../../tools/romdisk/* tools/romdisk/
 
   zip -r SLANG-compiler-$3-$1.zip * -x '*/.DS_Store'
   mv SLANG-compiler-$3-$1.zip ../../

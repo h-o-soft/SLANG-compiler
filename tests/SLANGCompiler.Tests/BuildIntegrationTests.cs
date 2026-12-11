@@ -438,14 +438,14 @@ public class BuildIntegrationTests : IDisposable
     }
 
     [Fact]
-    public void RomDisk_WithoutTools_SaysSetupTools()
+    public void RomDisk_WithoutTools_SaysTheyComeWithSlang()
     {
         _extraEnv["SLANG_ROMDISK_DIR"] = Path.Combine(_tempDir, "no-such-dir");
         var slPath = Path.Combine(_tempDir, "hello.SL");
         File.WriteAllText(slPath, HelloSl);
         var (code, _, stderr) = RunSlangbuild(slPath, "-E", "msx2", "--emit", "romdisk");
         Assert.NotEqual(0, code);
-        Assert.Contains("make setup-tools", stderr);
+        Assert.Contains("come with SLANG in tools/romdisk", stderr);
     }
 
     [Theory]

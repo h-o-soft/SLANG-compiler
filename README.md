@@ -275,7 +275,7 @@ slangbuild GAME.SL -E msx2 --emit romdisk --romdisk-add MAP.DAT --romdisk-add PI
 | `16k` | 同じ (32KB・16K バンク用) + 720KB のディスク | 728KB | 16K バンクのメガ ROM (ASCII-16K) |
 | `32k` | 同じ (32KB 用) + 24KB のディスク | 32KB | 普通の 32KB の ROM (16K バンクでも動く)。似非DOS などを除いて、ファイルに使えるのは約 16KB |
 
-**準備:** DISK ROM Lite と似非DOS は、`make setup-tools` で `tools/romdisk/` に取ってきます (リポジトリには入っていません)。
+**準備:** 要りません。DISK ROM Lite と似非DOS は SLANG に入っています (リポジトリと配布 zip の `tools/romdisk/`。出どころとライセンスは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md))。
 
 **気を付けること:**
 
@@ -518,7 +518,50 @@ SLANG Compilerは、Windows/macOS/Linuxでクロスプラットフォームに�
 
 ## 配布 zip からのインストール
 
-[GitHub Releases](https://github.com/h-o-soft/SLANG-compiler/releases) から OS 別 zip をダウンロード→解凍した dir で:
+[GitHub Releases](https://github.com/h-o-soft/SLANG-compiler/releases) から OS 別 zip をダウンロードし、次の 3 段で入れます。**2 (setupenv) を 3 (install) より先に**打ってください (install は、zip のフォルダの `tools/`・`images/` を写すので、setupenv で取った道具を入れるには先に取っておく必要があります)。
+
+**Linux / macOS:**
+
+```
+unzip SLANG-compiler-<版>-<OS>.zip -d SLANG     # 1. 解く
+cd SLANG
+./setupenv.sh                                  # 2. 道具を取ってくる (tools/・images/ に置く)
+./install.sh                                   # 3. 入れる (~/.local/bin と ~/.config/SLANG)
+```
+
+- setupenv.sh に要る物: curl・unzip・tar。
+- mono は、S-OS のディスク (sos・sosx1・sosmz2500 の `--emit disk` が使う) を作るときだけ要ります。無ければ、その所だけ飛ばして先へ進みます。後で mono を入れて setupenv をもう一度走らせれば作れます。
+- Linux / WSL の mono は、日本語 (CP932) の表を持っていないことがあります。S-OS のディスクを作るときは `sudo apt install libmono-i18n4.0-all` (Debian/Ubuntu) も入れてください。
+
+**Windows (コマンドプロンプト):**
+
+```
+mkdir SLANG
+tar -xf SLANG-compiler-<版>-win-x64.zip -C SLANG   REM 1. 解く (エクスプローラーの「すべて展開」でもよい)
+cd SLANG
+setupenv.bat                                       REM 2. 道具を取ってくる (tools\・images\ に置く)
+install.bat                                        REM 3. 入れる (%USERPROFILE%\.local\bin と %USERPROFILE%\.config\SLANG)
+```
+
+- setupenv.bat に要る物: curl・tar (どちらも Windows 10 1803 以降に元からあります)。
+
+**setupenv が取ってくる物と、zip に入っている物:**
+
+| 物 | 使う所 | どこから |
+|---|---|---|
+| AILZ80ASM (アセンブラ) | 全部の env (これが無いと組めません) | setupenv |
+| NDC | lsx・x1・msx 系の `--emit disk` | setupenv |
+| HuDisk | sos・sosx1・sosmz2500 の `--emit disk` | setupenv |
+| S-OS のディスクの型 (`images/templates/SOSPROG.D88`) | 同上 (作るのに mono が要る) | setupenv |
+| 似非DOS のディスク (`images/dosformsx.dsk`) | MSX-DOS 系のディスク | setupenv |
+| DISK ROM Lite・似非DOS (`tools/romdisk/`) | msx2・msxlsx の `--emit romdisk` | **zip に入っている** |
+| RunCPM・mzd88・udostool・LSX-Dodgers の起動ディスクの型 ほか | cpm の実行・MZ-2500・PC-8801mkII SR・lsx・x1 | **zip に入っている** |
+
+- setupenv が取る物は、ライセンスの都合で zip に入れていません。zip に入っている物の出どころとライセンスは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。
+- **順を逆にした (install を先にした) とき:** install は「先に setupenv を」と言って止まります。setupenv を走らせてから、もう一度 install を打ってください。すでに入れてある所に後から setupenv を走らせたときも、もう一度 install を打てば入ります。
+- アセンブラをいつも `--asm` で渡すなど、setupenv を使わずに入れたいときは `./install.sh --no-tools-check` (`install.bat --no-tools-check`)。
+
+install の選び:
 
 ```
 ./install.sh                              # Linux / macOS (ユーザーローカル、sudo 不要)
@@ -533,9 +576,7 @@ sudo ./install.sh --prefix /usr/local --config-dir /usr/local/share/slang --forc
 
 default では Linux/macOS は `~/.local/bin` (binary) + `~/.config/SLANG/` (lib)、Windows は `%USERPROFILE%\.local\bin\` (binary) + `%USERPROFILE%\.config\SLANG\` (lib) に配置されます (= 両 OS で `~/.local/bin` 系に揃え、uv / pipx 等の CLI ツール慣習に整合)。
 
-外部ツール (ndc / HuDisk / AILZ80ASM) はライセンス都合で配布 zip に同梱しないため、`make setup-tools` で別途ダウンロードします (= `~/.config/SLANG/tools/` 配下に配置)。
-
-互換: `make install` / `make uninstall` も従来通り動作 (内部で install.sh / install.bat を呼ぶ wrapper)。**Make 経由は `--force` 既定 ON のため uninstall 時の確認 prompt は出ません**。
+互換: `make setup-tools` は setupenv を、`make install` / `make uninstall` は install.sh / install.bat を呼ぶ wrapper です。**Make 経由の install は `--force` 既定 ON のため uninstall 時の確認 prompt は出ません**。
 
 ## ソースからビルドする場合
 
@@ -609,11 +650,11 @@ template の入手:
 | 環境 | 出力先 (`DISK_IMAGE`) | template (`disk.template`) | 入手方法 |
 |------|----------------------|---------------------------|---------|
 | lsx / x1 | `images/LSXPROG.d88` | `images/templates/LSXPROG.D88` | repo 同梱 |
-| sos / sosx1 / sosmz2500 | `images/SOSPROG.D88` | `images/templates/SOSPROG.D88` | `make setup-tools` で取得 (S-OS 配布物 + AUTOEXEC.BAT 注入)。MZ-2500 では本ディスクを B ドライブに挿入し X1 用 SOSPROG から呼び出す運用 |
+| sos / sosx1 / sosmz2500 | `images/SOSPROG.D88` | `images/templates/SOSPROG.D88` | setupenv (`make setup-tools`) で取得 (S-OS 配布物 + AUTOEXEC.BAT 注入。mono が要る)。MZ-2500 では本ディスクを B ドライブに挿入し X1 用 SOSPROG から呼び出す運用 |
 | pc88mk2sr | `images/PC88MK2SR.d88` | `images/templates/PC88MK2SR.D88` | repo 同梱 (Bookworm's Library 由来、`THIRD_PARTY_NOTICES.md` 参照) |
 | x1native_slfs | (slfs-pack による生成) | (template 不要) | `slfs-pack` で都度生成 (= pristine 2D D88 を内部生成し、 main + asset を pack) |
 | mz25iocs | `<output dir>/M25PROG.d88` | (template 不要) | `mzd88 -blank` で都度生成、`runtime/mz2500/J8000.bas.bsd` を起動用 BASIC ローダとして格納 |
-| MSX-DOS 系 | `images/dosformsx.dsk` | `tools/disk-add-overlays.py` 経路 | `make setup-tools` で取得 |
+| MSX-DOS 系 | `images/dosformsx.dsk` | `tools/disk-add-overlays.py` 経路 | setupenv (`make setup-tools`) で取得 |
 
 # LSX-Dodgersバージョン依存について
 

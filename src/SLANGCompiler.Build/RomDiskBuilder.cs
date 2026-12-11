@@ -193,17 +193,21 @@ public static class RomDiskBuilder
 
     public static readonly string[] ToolFiles = { "DISKROM64K.BIN", "DISKROM64K32.BIN", "td24kb.dsk", "dosformsx.dsk" };
 
+    /// <summary>道具が無いときの案内 (道具は SLANG に入っている: リポジトリと配布 zip の tools/romdisk)</summary>
+    public const string BundledHint =
+        "They come with SLANG in tools/romdisk: reinstall SLANG from the release zip, or set SLANG_ROMDISK_DIR.";
+
     public static Tools LoadTools(string dir)
     {
         var missing = ToolFiles.Where(f => !File.Exists(Path.Combine(dir, f))).ToList();
         if (missing.Count > 0)
-            throw new RomDiskException($"ROM disk tools not found in {dir} ({string.Join(", ", missing)}). Run `make setup-tools` to download them.");
+            throw new RomDiskException($"ROM disk tools not found in {dir} ({string.Join(", ", missing)}). {BundledHint}");
         byte[] Rd(string f) => File.ReadAllBytes(Path.Combine(dir, f));
         var lic = new StringBuilder();
         foreach (var (file, title) in new[] { ("LICENSE-TablacusDiskRomLite.txt", "Tablacus DISK ROM Lite"), ("LICENSE-dosformsx.txt", "dosformsx (pseudo DOS for MSX)") })
         {
             var p = Path.Combine(dir, file);
-            if (!File.Exists(p)) throw new RomDiskException($"{file} not found in {dir}. Run `make setup-tools` to download it.");
+            if (!File.Exists(p)) throw new RomDiskException($"{file} not found in {dir}. {BundledHint}");
             lic.Append($"== {title} ==\n").Append(File.ReadAllText(p).TrimEnd()).Append("\n\n");
         }
         var t = new Tools(Rd("DISKROM64K.BIN"), Rd("DISKROM64K32.BIN"), Rd("td24kb.dsk"), Rd("dosformsx.dsk"), lic.ToString());

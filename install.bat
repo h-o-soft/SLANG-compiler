@@ -7,6 +7,7 @@ REM   --config-dir <path>  Install lib to <path>      (default: %USERPROFILE%\.c
 REM   --dry-run            Show actions without executing
 REM   --verbose            Print each step to stderr
 REM   --force              Skip overwrite confirmation (= for non-interactive use)
+REM   --no-tools-check     Do not check for the assembler (AILZ80ASM) (= when you pass --asm, CI)
 REM   --uninstall          Switch to uninstall mode
 REM   --help               Show this usage
 REM
@@ -25,6 +26,7 @@ set "CONFIG_DIR="
 set "DRY_RUN=0"
 set "VERBOSE=0"
 set "FORCE=0"
+set "TOOLS_CHECK=1"
 
 :parse
 if "%~1"=="" goto parsed
@@ -41,6 +43,7 @@ if /I "%~1"=="--verbose"    ( set "VERBOSE=1" & shift & goto parse )
 if /I "%~1"=="-v"           ( set "VERBOSE=1" & shift & goto parse )
 if /I "%~1"=="--force"      ( set "FORCE=1" & shift & goto parse )
 if /I "%~1"=="-f"           ( set "FORCE=1" & shift & goto parse )
+if /I "%~1"=="--no-tools-check" ( set "TOOLS_CHECK=0" & shift & goto parse )
 if /I "%~1"=="--uninstall"  ( set "ACTION=uninstall" & shift & goto parse )
 if /I "%~1"=="--help"       ( call :usage & exit /b 0 )
 if /I "%~1"=="-h"           ( call :usage & exit /b 0 )
@@ -66,6 +69,22 @@ for %%F in (bin\slangc.exe bin\slangbuild.exe bin\slfs-pack.exe bin\hubasic2sl.e
     echo. 1>&2
     echo This installer must be run from an extracted distribution directory. 1>&2
     echo For repo development, run 'make publish-local' first to populate bin\. 1>&2
+    exit /b 1
+  )
+)
+
+REM The assembler (AILZ80ASM) is not in the zip (setupenv puts it in tools\). Without it every
+REM build stops later, so stop here and say what to run. An assembler on PATH also counts,
+REM except one under %CONFIG_DIR%\tools: install replaces that folder, so it would be gone.
+if "%TOOLS_CHECK%"=="1" (
+  call :has_assembler
+  if "!ASM_OK!"=="0" (
+    echo Error: AILZ80ASM ^(the assembler^) is not in tools\. 1>&2
+    echo Run setupenv first in this folder, then run install again: 1>&2
+    echo   setupenv.bat         ^(Windows^) 1>&2
+    echo   ./setupenv.sh        ^(Linux / macOS^) 1>&2
+    echo ^(To install without the assembler, for example when you pass --asm to slangbuild, 1>&2
+    echo  use --no-tools-check.^) 1>&2
     exit /b 1
   )
 )
@@ -195,3 +214,18 @@ echo   --force              Skip overwrite confirmation
 echo   --uninstall          Switch to uninstall mode
 echo   --help               Show this usage
 goto :eof
+
+REM ============================================================
+REM   has_assembler: ASM_OK=1 if tools\AILZ80ASM.exe is here, or AILZ80ASM is on PATH
+REM   outside %CONFIG_DIR%\tools (the folder install replaces)
+REM ============================================================
+:has_assembler
+set "ASM_OK=0"
+if exist "tools\AILZ80ASM.exe" ( set "ASM_OK=1" & exit /b 0 )
+for %%I in ("%CONFIG_DIR%\tools") do set "CFGTOOLS=%%~fI\"
+for /f "delims=" %%P in ('where AILZ80ASM 2^>nul') do (
+  set "ASMDIR=%%~dpP"
+  set "REST=!ASMDIR:%CFGTOOLS%=!"
+  if "!REST!"=="!ASMDIR!" set "ASM_OK=1"
+)
+exit /b 0
