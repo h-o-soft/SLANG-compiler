@@ -15,13 +15,13 @@
 ; @name VDPWORK
 ; @resident shared
 ; @calls VDPEXITHOOK,VDPRESTORE
-; @works VDPVER:1,VDPLOP:1,VDPIFF:1,VDPCMDB:15,VDPYMAX:2,VDPARG:8
+; @works VDPVER:1,VDPLOP:1,VDPIFF:1,VDPR8:1,VDPCMDB:15,VDPYMAX:2,VDPARG:8
 ; VDPVER: 0 = まだ読んでいない。読んだら 80H + メインの ROM の 002DH (0 = MSX1・1 = MSX2・2 = MSX2+・3 = turbo R)。
-; VDPLOP: 論理演算 (VDP_LOGOP)。
+; VDPLOP: 論理演算 (VDP_LOGOP)。VDPR8: 始まりの RG8SAV (R#8 の控え。終わるときに戻す)。
 ; VDPIFF: 関数に入るときの割り込みの許し (1 = 許されていた)。VDPCMDB: R#32〜R#46 に書く 15 バイト
 ; (SX・SY・DX・DY・NX・NY・CLR・ARG・CMD)。VDPYMAX: 今の画面のモードの y の上の端。VDPARG: X1・X2・Y1・Y2。
-; 始まりの処理は、本体の ASM に入ったときだけ走る (#MODULE の中だけで使うと走らない)。版を読み、終わるときの
-; 戻しをつなぐ。#MODULE の中だけで使うときは、版は VDPGETVER が初めに使うときに読み、戻しはつながない
+; 始まりの処理は、本体の ASM に入ったときだけ走る (#MODULE の中だけで使うと走らない)。版を読み、R#8 の控えを覚え、
+; 終わるときの戻しをつなぐ。#MODULE の中だけで使うときは、版は VDPGETVER が初めに使うときに読み、戻しはつながない
 ; (つなぐと、別のモジュールに入れ替わった後に、そこへ飛ぶことがある)
 ; @init_code
 LD A,($FCC1)            ; EXPTBL (メインの ROM のスロット)
@@ -32,6 +32,8 @@ OR $80
 LD (VDPVER),A
 XOR A
 LD (VDPLOP),A
+LD A,($FFE7)            ; RG8SAV
+LD (VDPR8),A
 LD HL,VDPRESTORE
 JP VDPEXITHOOK
 ; @end_init
@@ -261,7 +263,8 @@ RET
 ; @name VDPRESTORE
 ; @resident shared
 ; 終わるときの戻し (msx2・msxlsx の MSX2RESTORE が、VDPEXITHOOK でつないだこれを呼ぶ)。MSX1 では何もしない。
-; A = 0 (画面のモードを戻す前): 動いているコマンドを止め、縦・横のスクロールを 0 にする。
+; A = 0 (画面のモードを戻す前): R#8 と RG8SAV を始まりの値にし (スプライトを消す SPD などを残さない。RG8SAV も
+; 戻すので、後の CHGMOD が RG8SAV から R#8 を作っても始まりの値)、動いているコマンドを止め、縦・横のスクロールを 0 にする。
 ; A = 1 (画面のモードを戻した後): SUB-ROM の INIPLT でパレットを初めの色に戻す。
 ; 終わるときの道で呼ぶので、割り込みは許して戻る
 LD B,A
@@ -273,6 +276,11 @@ LD A,B
 OR A
 JR NZ,.after
 DI
+LD A,(VDPR8)
+LD ($FFE7),A            ; RG8SAV
+OUT ($99),A
+LD A,$80+8              ; R#8 = 始まりの値
+OUT ($99),A
 XOR A
 OUT ($99),A
 LD A,$80+46             ; R#46 = 0 (STOP)
