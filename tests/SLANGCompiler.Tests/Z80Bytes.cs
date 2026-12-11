@@ -239,13 +239,50 @@ internal sealed class Z80Bytes
                     var ix = op == 0xDD;
                     int Get() => ix ? IX : IY;
                     void Set(int v) { if (ix) IX = v & 0xFFFF; else IY = v & 0xFFFF; }
+                    int Ea() { var d = (sbyte)Fetch(); return Get() + d & 0xFFFF; }
                     switch (o)
                     {
                         case 0x21: Set(Fetch16()); return true;
                         case 0x2A: Set(Read16(Fetch16())); return true;
+                        case 0x22: Write16(Fetch16(), Get()); return true;                          // LD (nn),IX
                         case 0xE5: Push(Get()); return true;
                         case 0xE1: Set(Pop()); return true;
+                        case 0x23: Set(Get() + 1); return true;                                     // INC IX
+                        case 0x2B: Set(Get() - 1); return true;                                     // DEC IX
+                        case 0xE3: { var v = Read16(SP); Write16(SP, Get()); Set(v); return true; } // EX (SP),IX
+                        case 0xE9: PC = Get(); return true;                                         // JP (IX)
+                        case 0xF9: SP = Get(); return true;                                         // LD SP,IX
+                        case 0x09 or 0x19 or 0x29 or 0x39:                                          // ADD IX,rr
+                            {
+                                var rr = (o >> 4) switch { 0 => BC, 1 => DE, 2 => Get(), _ => SP };
+                                var r = Get() + rr;
+                                Cy = r > 0xFFFF; Set(r); return true;
+                            }
+                        case 0x36: { var a = Ea(); Write(a, Fetch()); return true; }               // LD (IX+d),n
+                        case 0x34 or 0x35:                                                          // INC・DEC (IX+d)
+                            {
+                                var a = Ea();
+                                var v = Read(a) + (o == 0x34 ? 1 : -1) & 0xFF;
+                                Write(a, v); Z = v == 0; S = (v & 0x80) != 0; return true;
+                            }
+                        case 0xCB:                                                                  // DD CB d op
+                            {
+                                var a = Ea();
+                                var o2 = Fetch();
+                                var bit = o2 >> 3 & 7;
+                                Assert.True((o2 & 7) == 6, $"扱えない命令 {op:X2} CB {o2:X2}");
+                                switch (o2 & 0xC0)
+                                {
+                                    case 0x40: Z = (Read(a) >> bit & 1) == 0; return true;
+                                    case 0x80: Write(a, Read(a) & ~(1 << bit)); return true;
+                                    case 0xC0: Write(a, Read(a) | 1 << bit); return true;
+                                }
+                                throw new Xunit.Sdk.XunitException($"扱えない命令 {op:X2} CB {o2:X2}");
+                            }
                     }
+                    if ((o & 0xC7) == 0x46 && o != 0x76) { SetReg(o >> 3 & 7, Read(Ea())); return true; }   // LD r,(IX+d)
+                    if ((o & 0xF8) == 0x70 && o != 0x76) { var a = Ea(); Write(a, Reg(o & 7)); return true; } // LD (IX+d),r
+                    if ((o & 0xC7) == 0x86) { Alu(o >> 3 & 7, Read(Ea())); return true; }                    // ALU A,(IX+d)
                     throw new Xunit.Sdk.XunitException($"扱えない命令 {op:X2} {o:X2}");
                 }
         }
