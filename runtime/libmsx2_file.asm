@@ -1318,16 +1318,26 @@ RET
 ; @resident shared
 ; @param_count 3
 ; @calls FWORK,FOPEN,FREAD,FCLOSE,VDPBASE
-; @works VDPBLF:2,VDPBLNAME:2,VDPBLHDR:8,VDPBLBUF:128,VDPBLCUR:2,VDPBLEND:2,VDPBLPEND:2,VDPBLBASE:2,VDPBLHI:1,VDPBLN:2,VDPBLGOT:2,VDPBLRET:2,VDPBLW:1
+; @works VDPBLF:2,VDPBLNAME:2,VDPBLHDR:8,VDPBLBUF:128,VDPBLCUR:2,VDPBLEND:2,VDPBLPEND:2,VDPBLBASE:2,VDPBLHI:1,VDPBLN:2,VDPBLGOT:2,VDPBLRET:2,VDPBLW:1,VDPBLIFF:1
 ; VDP_BLOAD(f, name, p): BASIC の BSAVE "name",始め,終わり,S で作ったファイルを、ファイルの番号 f で開いて、
 ; SCREEN 5・8 のページ p の「始め〜終わり」の番地へ読み、閉じる。ページの終わり (SCREEN 5 は 7FFFH、8 は FFFFH)
 ; より先のバイトは読み捨てる。戻り値: 0 = 読めた、1 = 開けない、2 = BSAVE の形でない、3 = 途中で読めない
 ; (そこまでは書いてある)、4 = 描けない (MSX1・SCREEN 5・8 でない・p が範囲の外。ファイルは開かない)。
 ; 長さ (終わり − 始め + 1) は 65536 になりうるので持たず、「終わり − 今の番地」で数え、終わりの番地を書いたら止める。
-; VRAM の番地は 16KB の境ごとに決め直す (R#14 へ繰り上がるかに頼らない)。FREAD (BDOS) は呼ばれたときの割り込みの
-; 許しのまま呼び、VRAM に書く間 (128 バイトまで) だけ割り込みを止める
+; VRAM の番地は 16KB の境ごとに決め直す (R#14 へ繰り上がるかに頼らない)。ファイルを読む間は、DOS (M2BDOS) が
+; 割り込みを許す。VRAM に書く間 (128 バイトまで) だけ割り込みを止める。戻るときは、呼んだときの割り込みの許しに戻す
 LD (VDPBLF),HL
 LD (VDPBLNAME),DE
+LD A,I                  ; 呼んだときの割り込みの許し (P/V)。NMOS の Z80 の癖のため 2 回読む
+JP PE,.on
+LD A,I
+JP PE,.on
+XOR A
+JR .iff
+.on
+LD A,1
+.iff
+LD (VDPBLIFF),A
 CALL VDPREADY
 JP C,.r4
 LD A,B
@@ -1446,12 +1456,17 @@ LD (VDPBLRET),HL
 LD HL,(VDPBLF)
 CALL FCLOSE
 LD HL,(VDPBLRET)
-RET
+JR .ret
 .r1
 LD HL,1
-RET
+JR .ret
 .r4
 LD HL,4
+.ret                    ; 呼んだときに割り込みが止まっていたなら、止めて戻る (DOS が許したままにしない)
+LD A,(VDPBLIFF)
+OR A
+RET NZ
+DI
 RET
 ; 読んだ VDPBLGOT バイトのうち、ページの終わりまでの分を、今の番地から VRAM に書く
 .put

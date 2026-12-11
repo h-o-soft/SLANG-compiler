@@ -5,7 +5,8 @@ namespace SLANGCompiler.Tests;
 
 /// <summary>
 /// runtime/libmsx2_file.asm の VDP_BLOAD (BSAVE ,S のファイルを VRAM のページへ読む)。断片を AILZ80ASM で組み、
-/// <see cref="Z80Bytes"/> で動かす。FOPEN・FREAD・FCLOSE はまね (メモリーの中のファイル)。VDP は、R#14 + 99H で
+/// <see cref="Z80Bytes"/> で動かす。FOPEN・FREAD・FCLOSE はまね (メモリーの中のファイル。本物と同じく、DOS (M2BDOS) が
+/// 割り込みを許して戻る)。VDP は、R#14 + 99H で
 /// 書く番地を決め、98H で書く所のまね。番地は 16KB の中だけで進める (境で決め直さないと、違う所に書いて落ちる)
 /// </summary>
 public class MsxVdpBloadTests
@@ -21,7 +22,7 @@ public class MsxVdpBloadTests
         + "VDPEXITHOOK:\n LD (M2EXITVDP),HL\n RET\nM2EXITVDP: DW 0\n"
         + "VDPVER: DB 0\nVDPLOP: DB 0\nVDPIFF: DB 0\nVDPCMDB: DS 15\nVDPYMAX: DW 0\nVDPARG: DS 8\n"
         + "VDPBLF: DW 0\nVDPBLNAME: DW 0\nVDPBLHDR: DS 8\nVDPBLBUF: DS 128\nVDPBLCUR: DW 0\nVDPBLEND: DW 0\nVDPBLPEND: DW 0\n"
-        + "VDPBLBASE: DW 0\nVDPBLHI: DB 0\nVDPBLN: DW 0\nVDPBLGOT: DW 0\nVDPBLRET: DW 0\nVDPBLW: DB 0\n";
+        + "VDPBLBASE: DW 0\nVDPBLHI: DB 0\nVDPBLN: DW 0\nVDPBLGOT: DW 0\nVDPBLRET: DW 0\nVDPBLW: DB 0\nVDPBLIFF: DB 0\n";
 
     private const int NameAt = 0xE000;
 
@@ -80,11 +81,13 @@ public class MsxVdpBloadTests
                         Calls.Add($"open {c.HL} {sb} {c.BC}");
                         c.HL = File != null && sb.ToString() == "PIC.SC5" ? 0 : 255;
                         Pos = 0;
+                        c.Iff = true;   // M2BDOS は EI して戻る
                         return true;
                     }
                     if (to == S["FREAD"])
                     {
                         Calls.Add($"read {c.HL} {c.BC}");
+                        c.Iff = true;
                         if (_reads++ == FailReadAt) { c.HL = 0xFFFF; return true; }
                         var n = Math.Min(c.BC, File!.Length - Pos);
                         for (var i = 0; i < n; i++) Mem[c.DE + i & 0xFFFF] = File[Pos + i];
@@ -92,7 +95,7 @@ public class MsxVdpBloadTests
                         c.HL = n;
                         return true;
                     }
-                    if (to == S["FCLOSE"]) { Calls.Add($"close {c.HL}"); return true; }
+                    if (to == S["FCLOSE"]) { Calls.Add($"close {c.HL}"); c.Iff = true; return true; }
                     return false;
                 },
                 SP = 0xF000,
@@ -109,12 +112,10 @@ public class MsxVdpBloadTests
         {
             Cpu.HL = f; Cpu.DE = NameAt; Cpu.BC = p & 0xFFFF;
             Cpu.Iff = iff;
-            var ei0 = Cpu.EiCount;
             Cpu.LongestDi = 0;
             Assert.Null(Cpu.Call(S["VDP_BLOAD"]));
             Assert.Empty(Bad);
-            Assert.Equal(iff, Cpu.Iff);
-            if (!iff) Assert.Equal(ei0, Cpu.EiCount);
+            Assert.Equal(iff, Cpu.Iff);   // ファイルを読む間は DOS が許すが、戻るときは呼んだときの許しに戻す
             return Cpu.HL;
         }
     }
@@ -221,13 +222,25 @@ public class MsxVdpBloadTests
         Assert.Empty(r.Calls);
     }
 
-    [SkippableFact]
-    public void KeepsTheInterruptState_WhenCalledWithInterruptsOff()
+    /// <summary>割り込みを止めて呼べば、どの終わり方でも止めて戻る (間の DOS が許しても)</summary>
+    [SkippableTheory]
+    [InlineData("ok", 0)]
+    [InlineData("none", 1)]
+    [InlineData("bad", 2)]
+    [InlineData("read error", 3)]
+    [InlineData("screen 0", 4)]
+    public void KeepsTheInterruptState_WhenCalledWithInterruptsOff(string kind, int expect)
     {
-        var r = new Rig(1, 5);
+        var r = new Rig(1, kind == "screen 0" ? 0 : 5);
         var data = Pattern(0x1000, 9);
-        r.File = Bsave(0, 0xFFF, data);
-        Assert.Equal(0, r.Run(0, 0, iff: false));
-        AssertOnly(r.Vram, 0, data);
+        r.File = kind switch
+        {
+            "none" => null,
+            "bad" => new byte[] { 0, 1, 2 },
+            _ => Bsave(0, 0xFFF, data),
+        };
+        if (kind == "read error") r.FailReadAt = 2;
+        Assert.Equal(expect, r.Run(0, 0, iff: false));
+        if (kind == "ok") AssertOnly(r.Vram, 0, data);
     }
 }
