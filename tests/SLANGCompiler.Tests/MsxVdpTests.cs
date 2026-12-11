@@ -720,6 +720,27 @@ public class MsxVdpTests
         Assert.Equal(0, r.V.PortBytes);
     }
 
+    /// <summary>
+    /// TR がいつもすぐ 1 でも、送る間に割り込みを通す (長い絵を送る間に、BIOS の割り込み・PSG が止まらない)。
+    /// はみ出す線を 1 点ずつ描く間も同じ
+    /// </summary>
+    [SkippableFact]
+    public void LongTransfers_OpenInterruptWindows()
+    {
+        var r = new Rig(1, 8);
+        r.Run("VDP_PUT", true, 0, 0, 64, 64, 0x2000);       // 4096 バイト、TR はいつもすぐ 1
+        Assert.Equal(4095, r.V.Stream.Count);
+        var ei0 = r.Cpu.EiCount;
+        r.Run("VDP_PUT", true, 0, 0, 64, 64, 0x2000);
+        Assert.True(r.Cpu.EiCount - ei0 >= 4095, $"送る間に割り込みを通したのは {r.Cpu.EiCount - ei0} 回");
+        ei0 = r.Cpu.EiCount;
+        r.Run("VDP_LINE", true, -100, 0, 255, 100, 1);    // はみ出す線 (256 点)
+        Assert.True(r.Cpu.EiCount - ei0 >= 256, $"線を描く間に割り込みを通したのは {r.Cpu.EiCount - ei0} 回");
+        ei0 = r.Cpu.EiCount;
+        r.Run("VDP_PUT", false, 0, 0, 64, 64, 0x2000);      // 止めて呼べば通さない
+        Assert.Equal(ei0, r.Cpu.EiCount);
+    }
+
     [SkippableTheory]
     [InlineData(true)]
     [InlineData(false)]
@@ -746,7 +767,7 @@ public class MsxVdpTests
         var ei0 = r.Cpu.EiCount;
         r.Run("VDP_WAIT", iff);
         Assert.Equal(4, r.V.Polls);
-        Assert.Equal(iff ? 3 + 1 : 0, r.Cpu.EiCount - ei0);   // 待つ間に 3 回、戻るときに 1 回
+        Assert.Equal(iff ? 4 + 1 : 0, r.Cpu.EiCount - ei0);   // 読む前に毎回 (4 回)、戻るときに 1 回
     }
 
     [SkippableFact]

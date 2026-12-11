@@ -13,13 +13,19 @@ MAIN()
         RETURN;
     }
     N = FREAD(0, BUF, 7);          // BSAVE の頭
+    IF N <> 7 THEN {
+        FCLOSE(0);
+        PRINT("PIC.SC5 IS NOT A PICTURE", /);
+        RETURN;
+    }
     MSX_SCREEN(5);
     VDP_CLS(0, 0);
     Y = 0;
     WHILE Y < 212 DO {
-        N = FREAD(0, BUF, 4096);   // 32 行 (1 行 = 128 バイト)
+        N = FREAD(0, BUF, 4096);   // 32 行 (1 行 = 128 バイト)。読めなかったときは $FFFF
+        IF N == $FFFF THEN N = 0;
         IF N < 128 THEN {
-            Y = 212;               // ファイルが終わった
+            Y = 212;               // ファイルが終わった・読めなかった
         } ELSE {
             VDP_PUT(0, Y, 256, N / 128, BUF);
             Y = Y + 32;

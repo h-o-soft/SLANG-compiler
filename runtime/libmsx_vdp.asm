@@ -139,20 +139,25 @@ OUT ($99),A
 LD A,B
 RET
 
-; 動いているコマンドの終わり (S#2 の CE が 0) を待つ。DI の中で呼ぶ。1 回読むごとに、入るときに許されていれば
-; 割り込みを通す (EI の次の命令の後で受ける)。A・B が変わる
+; 動いているコマンドの終わり (S#2 の CE が 0) を待つ。DI の中で呼ぶ。読む前に毎回、入るときに許されていれば
+; 割り込みを通す (待たずに済むときも通すので、コマンドを続けて出す長い描き方でも割り込みが止まらない)。A・B が変わる
 VDPWAITCE:
+CALL VDPOPEN
 LD A,2
 CALL VDPSTAT
 RRCA
-RET NC
+JR C,VDPWAITCE
+RET
+
+; 入るときに割り込みが許されていれば、ここで 1 度割り込みを通す (EI の次の命令の後で受ける)。DI のまま戻る。A が変わる
+VDPOPEN:
 LD A,(VDPIFF)
 OR A
-JR Z,VDPWAITCE
+RET Z
 EI
 NOP
 DI
-JR VDPWAITCE
+RET
 
 ; 前のコマンドの終わりを待って、VDPCMDB の 15 バイトを R#32〜R#46 に書く (最後の R#46 でコマンドが始まる)。
 ; DI の中で呼ぶ。A・B・C・H・L が変わる
@@ -1414,9 +1419,10 @@ LD DE,(VDPRB)
 JR .row
 .out
 JP VDPLEAVE
-; S#2 の TR が 1 になるまで待つ (NC)。CE が 0 (コマンドが終わった) ならキャリー。1 回読むごとに、入るときに許されて
-; いれば割り込みを通す。A・B が変わる
+; S#2 の TR が 1 になるまで待つ (NC)。CE が 0 (コマンドが終わった) ならキャリー。読む前に毎回、入るときに許されて
+; いれば割り込みを通す (TR がすぐ 1 でも通すので、長い絵を送る間も割り込みが止まらない)。A・B が変わる
 .tr
+CALL VDPOPEN
 LD A,2
 CALL VDPSTAT
 RLCA
@@ -1426,12 +1432,6 @@ RRCA
 RRCA
 CCF
 RET C                   ; CE = 0
-LD A,(VDPIFF)
-OR A
-JR Z,.tr
-EI
-NOP
-DI
 JR .tr
 ; HL = DE × BC (下の 16 ビット)
 .mul
