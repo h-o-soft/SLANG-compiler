@@ -1,0 +1,576 @@
+using Xunit;
+
+namespace SLANGCompiler.Tests;
+
+/// <summary>
+/// runtime/libmsx_vdp.asm (MSX2 の VDP)。断片を AILZ80ASM で組み、<see cref="Z80Bytes"/> で動かす。VDP は
+/// ポート 98H〜9BH のまね (<see cref="Vdp"/>): 99H の 2 バイトの書き込み・R#17 の間接の書き込み・パレット・状態レジスタ。
+/// 99H の 2 バイトの間と R#15 ≠ 0 の間に割り込みが許されていたら落とす。関数から戻るときは R#15 = 0 で、
+/// 割り込みの許しが呼ぶ前と同じ (止めて呼んだら一度も EI しない)
+/// </summary>
+public class MsxVdpTests
+{
+    private static readonly string[] Pieces =
+    {
+        "VDPWORK", "VDPBASE", "VDPRESTORE", "VDP_LOGOP", "VDP_WAIT", "VDP_PALETTE", "VDP_PALINIT", "VDP_DISPPAGE",
+        "VDP_VSCROLL", "VDP_HSCROLL", "VDP_CLS", "VDP_PSET", "VDP_POINT", "VDP_BFILL",
+    };
+
+    private static readonly Lazy<Dictionary<string, int>> Sym = new(() => Msx2TrampolineTests.Assemble("libmsx_vdp.asm", out Bin, Source));
+    private static byte[] Bin = Array.Empty<byte>();
+
+    private static string Source() =>
+        " ORG $0100\n"
+        + string.Concat(Pieces.Select(n => Msx2TrampolineTests.Fragment("libmsx_vdp.asm", n)))
+        + "VDPEXITHOOK:\n LD (M2EXITVDP),HL\n RET\nM2EXITVDP: DW 0\n"
+        + "VDPVER: DB 0\nVDPLOP: DB 0\nVDPIFF: DB 0\nVDPCMDB: DS 15\nVDPYMAX: DW 0\nVDPARG: DS 8\n";
+
+    private const int SubSlot = 0x87;   // EXBRSA (FAF8H) のまね
+
+    /// <summary>VDP のポートのまね</summary>
+    private sealed class Vdp
+    {
+        public readonly int[] R = new int[64];
+        public readonly List<(int Reg, int Value)> Writes = new();
+        public readonly List<int[]> Commands = new();
+        public readonly List<(int N, int B1, int B2)> Palette = new();
+        public readonly List<string> Bad = new();
+        public int Busy;            // 次の S#2 で CE = 1 を返す回数
+        public int BusyPerCommand;  // コマンドを出すたびに Busy をこの値にする
+        public int Polls;           // S#2 を読んだ数
+        public int S7;
+        public int PortBytes;
+        private int? _latch;
+        private int? _palFirst;
+        public required Func<bool> Iff { get; init; }
+
+        public bool LatchOpen => _latch != null;
+
+        public void Out(int port, int v)
+        {
+            PortBytes++;
+            switch (port)
+            {
+                case 0x99:
+                    if (Iff()) Bad.Add($"99H に {v:X2} を割り込みを許したまま書いた");
+                    if (_latch == null) { _latch = v; return; }
+                    if ((v & 0x80) == 0) Bad.Add($"VRAM の番地を決めた ({_latch:X2} {v:X2})");
+                    Reg(v & 0x3F, _latch.Value);
+                    _latch = null;
+                    return;
+                case 0x9A:
+                    if (_palFirst == null) { _palFirst = v; return; }
+                    Palette.Add((R[16] & 15, _palFirst.Value, v));
+                    R[16] = R[16] + 1 & 15;
+                    _palFirst = null;
+                    return;
+                case 0x9B:
+                    Reg(R[17] & 0x3F, v);
+                    if ((R[17] & 0x80) == 0) R[17] = R[17] & 0x80 | (R[17] + 1 & 0x3F);
+                    return;
+            }
+            Bad.Add($"知らないポート {port:X2}");
+        }
+
+        private void Reg(int n, int v)
+        {
+            R[n] = v;
+            Writes.Add((n, v));
+            if (n == 16) _palFirst = null;
+            if (n == 46)
+            {
+                Commands.Add(R[32..47].ToArray());
+                if (v >> 4 != 0) Busy = BusyPerCommand;
+            }
+        }
+
+        public int In(int port)
+        {
+            if (port != 0x99) { Bad.Add($"知らないポート {port:X2} を読んだ"); return 0; }
+            if (_latch != null) Bad.Add("99H の 2 バイトの間に読んだ");
+            var s = R[15] & 15;
+            if (s != 0 && Iff()) Bad.Add($"R#15 = {s} のまま割り込みを許した");
+            switch (s)
+            {
+                case 2:
+                    Polls++;
+                    if (Busy > 0) { Busy--; return 0x01; }
+                    return 0x00;
+                case 7:
+                    return S7;
+            }
+            return 0;
+        }
+    }
+
+    private sealed class Rig
+    {
+        public readonly byte[] Mem = new byte[0x10000];
+        public readonly Vdp V;
+        public readonly Z80Bytes Cpu;
+        public readonly Dictionary<string, int> S = Sym.Value;
+        public readonly List<(int Ix, int Iy)> Calslt = new();
+        public int Misses;  // LD A,I の P/V を 0 にする回数
+
+        public Rig(int ver, int scr, bool init = true)
+        {
+            Bin.CopyTo(Mem, 0x0100);
+            Mem[0xFCAF] = (byte)scr;
+            Mem[0xFCC1] = 0x80;
+            Mem[0xFAF8] = SubSlot;
+            Z80Bytes? cpu = null;
+            V = new Vdp { Iff = () => cpu!.Iff };
+            cpu = new Z80Bytes
+            {
+                Read = a => Mem[a & 0xFFFF],
+                Write = (a, v) => Mem[a & 0xFFFF] = (byte)v,
+                In = V.In,
+                Out = V.Out,
+                LdAiMisses = () => Misses-- > 0,
+                OnCall = (to, c) =>
+                {
+                    switch (to)
+                    {
+                        case 0x000C:            // RDSLT (割り込みを止めて戻る)
+                            Assert.Equal(0x80, c.A);
+                            Assert.Equal(0x002D, c.HL);
+                            c.A = ver;
+                            c.Iff = false;
+                            return true;
+                        case 0x001C:            // CALSLT
+                            Calslt.Add((c.IX, c.IY));
+                            c.Iff = false;
+                            return true;
+                    }
+                    return false;
+                },
+                SP = 0xF000,
+            };
+            Cpu = cpu;
+            if (!init) return;
+            Cpu.Iff = true;
+            Assert.Null(Cpu.Call(S["VDPWORK"]));
+            Reset();
+        }
+
+        public void Reset()
+        {
+            V.Writes.Clear(); V.Commands.Clear(); V.Palette.Clear(); V.Polls = 0; V.PortBytes = 0; Calslt.Clear();
+        }
+
+        public int Byte(string name) => Mem[S[name]];
+        public int Word(string name) => Mem[S[name]] | Mem[S[name] + 1] << 8;
+
+        /// <summary>
+        /// 関数を呼ぶ。引数 3 つまでは HL・DE・BC、4 つからは全部を順に積む (呼ぶ側が後で外す)。
+        /// 割り込みの許し・R#15・99H の 2 バイトの約束を確かめて、HL を返す
+        /// </summary>
+        public int Run(string name, bool iff, params int[] args)
+        {
+            var sp0 = Cpu.SP;
+            if (args.Length > 3)
+                foreach (var a in args) Cpu.Push(a & 0xFFFF);
+            else
+            {
+                if (args.Length > 0) Cpu.HL = args[0] & 0xFFFF;
+                if (args.Length > 1) Cpu.DE = args[1] & 0xFFFF;
+                if (args.Length > 2) Cpu.BC = args[2] & 0xFFFF;
+            }
+            Cpu.Iff = iff;
+            var ei0 = Cpu.EiCount;
+            Assert.Null(Cpu.Call(S[name]));
+            Cpu.SP = sp0;
+            Assert.Empty(V.Bad);
+            Assert.Equal(iff, Cpu.Iff);
+            if (!iff) Assert.Equal(ei0, Cpu.EiCount);
+            Assert.Equal(0, V.R[15]);
+            Assert.False(V.LatchOpen);
+            return Cpu.HL;
+        }
+    }
+
+    // --- 始まり ---
+
+    [SkippableTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void Init_ReadsVersion_AndHooksRestore(int ver)
+    {
+        var r = new Rig(ver, 0);
+        Assert.Equal(ver, r.Byte("VDPVER"));
+        Assert.Equal(0, r.Byte("VDPLOP"));
+        Assert.Equal(r.S["VDPRESTORE"], r.Word("M2EXITVDP"));
+        Assert.Equal(0, r.V.PortBytes);
+    }
+
+    // --- 何もしない時 ---
+
+    private static readonly (string Name, int[] Args)[] Drawing =
+    {
+        ("VDP_CLS", new[] { 0, 1 }),
+        ("VDP_PSET", new[] { 1, 2, 3 }),
+        ("VDP_BFILL", new[] { 1, 2, 30, 40, 5 }),
+        ("VDP_DISPPAGE", new[] { 1 }),
+    };
+
+    [SkippableFact]
+    public void Msx1_DoesNothing()
+    {
+        var r = new Rig(0, 5);
+        foreach (var (name, args) in Drawing) r.Run(name, true, args);
+        Assert.Equal(0, r.Run("VDP_POINT", true, 1, 2));
+        r.Run("VDP_PALETTE", true, 1, 2, 3, 4);
+        r.Run("VDP_PALINIT", true);
+        r.Run("VDP_VSCROLL", true, 5);
+        r.Run("VDP_HSCROLL", true, 5);
+        r.Run("VDP_WAIT", true);
+        r.Cpu.A = 0; r.Run("VDPRESTORE", true);
+        r.Cpu.A = 1; r.Run("VDPRESTORE", true);
+        Assert.Equal(0, r.V.PortBytes);
+        Assert.Empty(r.Calslt);
+    }
+
+    [SkippableTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    [InlineData(6)]
+    [InlineData(7)]
+    public void NotScreen5Or8_DrawingDoesNothing_ButPaletteAndScrollWork(int scr)
+    {
+        var r = new Rig(2, scr);
+        foreach (var (name, args) in Drawing) r.Run(name, true, args);
+        Assert.Equal(0, r.Run("VDP_POINT", true, 1, 2));
+        Assert.Equal(0, r.V.PortBytes);
+        r.Run("VDP_VSCROLL", true, 5);
+        r.Run("VDP_PALETTE", true, 1, 2, 3, 4);
+        Assert.Contains((23, 5), r.V.Writes);
+        Assert.Single(r.V.Palette);
+    }
+
+    // --- レジスタ ---
+
+    [SkippableFact]
+    public void Vscroll_WritesR23_AndBiosCopy()
+    {
+        var r = new Rig(1, 0);
+        r.Run("VDP_VSCROLL", true, 0x1234);
+        Assert.Equal(new[] { (23, 0x34) }, r.V.Writes);
+        Assert.Equal(0x34, r.Mem[0xFFF6]);
+    }
+
+    [SkippableTheory]
+    [InlineData(1, 13, -1, -1)]     // MSX2 は何もしない
+    [InlineData(2, 0, 0, 0)]
+    [InlineData(2, 1, 1, 7)]
+    [InlineData(2, 8, 1, 0)]
+    [InlineData(3, 13, 2, 3)]
+    [InlineData(2, 100, 13, 4)]
+    [InlineData(2, 255, 32, 1)]
+    [InlineData(2, 0x1FF, 32, 1)]   // 下の 8 ビット
+    public void Hscroll(int ver, int x, int r26, int r27)
+    {
+        var r = new Rig(ver, 0);
+        r.Run("VDP_HSCROLL", true, x);
+        if (r26 < 0) { Assert.Equal(0, r.V.PortBytes); return; }
+        Assert.Equal(new[] { (26, r26), (27, r27) }, r.V.Writes);
+        Assert.Equal(r26, r.Mem[0xFFFB]);
+        Assert.Equal(r27, r.Mem[0xFFFC]);
+        Assert.Equal(8 * r26 - r27, x & 0xFF);   // 左へ x ドット
+    }
+
+    [SkippableTheory]
+    [InlineData(15, 7, 1, 2, 15, 0x72, 0x01)]
+    [InlineData(17, 9, 10, 11, 1, 0x13, 0x02)]   // 下のビットだけ
+    public void Palette(int n, int red, int green, int blue, int pn, int b1, int b2)
+    {
+        var r = new Rig(1, 0);
+        r.Run("VDP_PALETTE", true, n, red, green, blue);
+        Assert.Equal(new[] { (16, pn) }, r.V.Writes);
+        Assert.Equal(new[] { (pn, b1, b2) }, r.V.Palette);
+    }
+
+    [SkippableFact]
+    public void PalInit_CallsSubRomIniplt()
+    {
+        var r = new Rig(1, 5);
+        r.Run("VDP_PALINIT", true);
+        r.Run("VDP_PALINIT", false);
+        Assert.Equal(new[] { (0x0141, SubSlot << 8), (0x0141, SubSlot << 8) }, r.Calslt.Select(c => (c.Ix, c.Iy & 0xFF00)));
+    }
+
+    [SkippableTheory]
+    [InlineData(5, 0, 0x1F)]
+    [InlineData(5, 1, 0x3F)]
+    [InlineData(5, 3, 0x7F)]
+    [InlineData(5, 4, -1)]
+    [InlineData(5, -1, -1)]
+    [InlineData(8, 1, 0x3F)]
+    [InlineData(8, 2, -1)]
+    public void DispPage(int scr, int p, int r2)
+    {
+        var r = new Rig(1, scr);
+        r.Mem[0xF3E1] = 0x55;
+        r.Run("VDP_DISPPAGE", true, p);
+        if (r2 < 0) { Assert.Equal(0, r.V.PortBytes); Assert.Equal(0x55, r.Mem[0xF3E1]); return; }
+        Assert.Equal(new[] { (2, r2) }, r.V.Writes);
+        Assert.Equal(r2, r.Mem[0xF3E1]);
+    }
+
+    [SkippableFact]
+    public void LogOp_UsesLow4Bits()
+    {
+        var r = new Rig(1, 5);
+        r.Run("VDP_LOGOP", true, 0x1B);
+        Assert.Equal(0x0B, r.Byte("VDPLOP"));
+    }
+
+    // --- コマンド ---
+
+    /// <summary>R#32〜R#46 の 15 バイトのうち、名前の物 (SX・SY・DX・DY・NX・NY は 2 バイト)</summary>
+    private static Dictionary<string, int> Fields(int[] c) => new()
+    {
+        ["SX"] = c[0] | c[1] << 8, ["SY"] = c[2] | c[3] << 8, ["DX"] = c[4] | c[5] << 8, ["DY"] = c[6] | c[7] << 8,
+        ["NX"] = c[8] | c[9] << 8, ["NY"] = c[10] | c[11] << 8, ["CLR"] = c[12], ["ARG"] = c[13], ["CMD"] = c[14],
+    };
+
+    private static void AssertCmd(int[] cmd, params (string Field, int Value)[] expect)
+    {
+        var f = Fields(cmd);
+        foreach (var (k, v) in expect) Assert.True(f[k] == v, $"{k} が {f[k]} (期待 {v})");
+    }
+
+    [SkippableTheory]
+    [InlineData(5, 1, 9, 0x99)]
+    [InlineData(5, 3, 0x1F, 0xFF)]
+    [InlineData(8, 1, 200, 200)]
+    [InlineData(5, 4, 1, -1)]
+    [InlineData(8, 2, 1, -1)]
+    [InlineData(5, -1, 1, -1)]
+    public void Cls(int scr, int p, int c, int clr)
+    {
+        var r = new Rig(1, scr);
+        r.Run("VDP_CLS", true, p, c);
+        if (clr < 0) { Assert.Equal(0, r.V.PortBytes); return; }
+        var cmd = Assert.Single(r.V.Commands);
+        AssertCmd(cmd, ("DX", 0), ("DY", p * 256), ("NX", 256), ("NY", 212), ("CLR", clr), ("ARG", 0), ("CMD", 0xC0));
+        var w = r.V.Writes.Where(x => x.Reg != 15).ToList();   // (R#15 は待ちの読み取り)
+        Assert.Equal((17, 32), w[0]);                            // R#17 = 32 (番号が進む) の後に R#32〜R#46
+        Assert.Equal(Enumerable.Range(32, 15), w.Skip(1).Select(x => x.Reg));
+    }
+
+    [SkippableTheory]
+    [InlineData(5, 10, 20, 0x1F, 0, true, 0x0F)]
+    [InlineData(5, 255, 1023, 3, 3, true, 3)]
+    [InlineData(8, 0, 511, 0xC8, 8, true, 0xC8)]
+    [InlineData(5, 256, 0, 1, 0, false, 0)]
+    [InlineData(5, -1, 0, 1, 0, false, 0)]
+    [InlineData(5, 0, 1024, 1, 0, false, 0)]
+    [InlineData(5, 0, -1, 1, 0, false, 0)]
+    [InlineData(8, 0, 512, 1, 0, false, 0)]
+    public void Pset(int scr, int x, int y, int c, int lop, bool draws, int clr)
+    {
+        var r = new Rig(1, scr);
+        r.Run("VDP_LOGOP", true, lop);
+        r.Run("VDP_PSET", true, x, y, c);
+        if (!draws) { Assert.Equal(0, r.V.PortBytes); return; }
+        var cmd = Assert.Single(r.V.Commands);
+        AssertCmd(cmd, ("DX", x), ("DY", y), ("CLR", clr), ("ARG", 0), ("CMD", 0x50 | lop));
+    }
+
+    [SkippableTheory]
+    [InlineData(5, 0xAB, 0x0B)]
+    [InlineData(8, 0xAB, 0xAB)]
+    public void Point_WaitsAndReadsS7(int scr, int s7, int expect)
+    {
+        var r = new Rig(1, scr);
+        r.V.S7 = s7;
+        r.V.BusyPerCommand = 3;
+        Assert.Equal(expect, r.Run("VDP_POINT", true, 7, 300));
+        var cmd = Assert.Single(r.V.Commands);
+        AssertCmd(cmd, ("SX", 7), ("SY", 300), ("CMD", 0x40));
+        Assert.Equal(1 + 4, r.V.Polls);   // 出す前に 1 回、出した後に 3 回 CE = 1 と 1 回 0
+    }
+
+    [SkippableTheory]
+    [InlineData(5, 256, 0)]
+    [InlineData(5, 0, 1024)]
+    [InlineData(8, 0, 512)]
+    [InlineData(5, -1, 5)]
+    public void Point_OutOfRange_IsZero(int scr, int x, int y)
+    {
+        var r = new Rig(1, scr);
+        r.V.S7 = 9;
+        Assert.Equal(0, r.Run("VDP_POINT", true, x, y));
+        Assert.Equal(0, r.V.PortBytes);
+    }
+
+    // --- 塗った四角と切り詰め ---
+
+    [SkippableTheory]
+    [InlineData(5, 10, 10, 60, 40, 10, 10, 51, 31)]
+    [InlineData(5, 60, 40, 10, 10, 10, 10, 51, 31)]            // どちらの順でも
+    [InlineData(5, 7, 9, 7, 9, 7, 9, 1, 1)]                     // 1 点
+    [InlineData(5, -20, 100, 30, 300, 0, 100, 31, 201)]         // 左にはみ出す (ページをまたぐ)
+    [InlineData(5, 200, -5, 300, 5, 200, 0, 56, 6)]             // 右と上
+    [InlineData(5, 0, 1000, 0, 2000, 0, 1000, 1, 24)]           // 下 (SCREEN 5 は 1023 まで)
+    [InlineData(8, 0, 500, 10, 600, 0, 500, 11, 12)]            // 下 (SCREEN 8 は 511 まで)
+    [InlineData(5, -32768, -32768, 32767, 32767, 0, 0, 256, 1024)]
+    [InlineData(5, 255, 1023, 255, 1023, 255, 1023, 1, 1)]
+    [InlineData(5, -5, -5, -1, 10, -1, 0, 0, 0)]                // 全部が左の外
+    [InlineData(5, 256, 0, 300, 10, -1, 0, 0, 0)]               // 全部が右の外
+    [InlineData(5, 0, -10, 10, -1, -1, 0, 0, 0)]                // 全部が上の外
+    [InlineData(5, 0, 1024, 10, 1100, -1, 0, 0, 0)]             // 全部が下の外
+    [InlineData(8, 0, 512, 10, 600, -1, 0, 0, 0)]
+    [InlineData(5, 300, 0, -1, 10, 0, 0, 256, 11)]              // 逆の順で両側にはみ出す
+    public void Bfill_ClipsToTheScreen(int scr, int x1, int y1, int x2, int y2, int dx, int dy, int nx, int ny)
+    {
+        var r = new Rig(1, scr);
+        r.Run("VDP_LOGOP", true, 3);
+        r.Run("VDP_BFILL", true, x1, y1, x2, y2, 0x1E);
+        if (dx < 0) { Assert.Equal(0, r.V.PortBytes); return; }
+        var cmd = Assert.Single(r.V.Commands);
+        AssertCmd(cmd, ("DX", dx), ("DY", dy), ("NX", nx), ("NY", ny), ("CLR", scr == 8 ? 0x1E : 0x0E), ("ARG", 0), ("CMD", 0x83));
+    }
+
+    // --- 待ちと割り込み ---
+
+    [SkippableTheory]
+    [InlineData(true, 0)]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]   // 1 回目の LD A,I が P/V = 0 に読めても、許されていたとする
+    public void Wait_PollsUntilDone_OpeningInterruptsOnlyIfAllowed(bool iff, int misses)
+    {
+        var r = new Rig(1, 5);
+        r.V.Busy = 3;
+        r.Misses = misses;
+        var ei0 = r.Cpu.EiCount;
+        r.Run("VDP_WAIT", iff);
+        Assert.Equal(4, r.V.Polls);
+        Assert.Equal(iff ? 3 + 1 : 0, r.Cpu.EiCount - ei0);   // 待つ間に 3 回、戻るときに 1 回
+    }
+
+    [SkippableFact]
+    public void Command_WaitsForThePreviousOne()
+    {
+        var r = new Rig(1, 5);
+        r.V.BusyPerCommand = 2;
+        r.Run("VDP_BFILL", true, 0, 0, 10, 10, 1);
+        Assert.Equal(1, r.V.Polls);
+        Assert.Equal(2, r.V.Busy);                           // 出して待たずに戻る
+        r.Run("VDP_PSET", true, 1, 1, 1);
+        Assert.Equal(1 + 3, r.V.Polls);
+        Assert.Equal(2, r.V.Commands.Count);
+    }
+
+    /// <summary>どの関数も、割り込みを止めて呼べば止めたまま戻り、許して呼べば許して戻る (Run が確かめる)</summary>
+    [SkippableTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EveryFunction_KeepsTheInterruptState(bool iff)
+    {
+        var r = new Rig(2, 5);
+        r.V.BusyPerCommand = 2;
+        r.Run("VDP_LOGOP", iff, 0);
+        r.Run("VDP_CLS", iff, 0, 1);
+        r.Run("VDP_PSET", iff, 1, 2, 3);
+        r.Run("VDP_POINT", iff, 1, 2);
+        r.Run("VDP_BFILL", iff, 1, 2, 3, 4, 5);
+        r.Run("VDP_PALETTE", iff, 1, 2, 3, 4);
+        r.Run("VDP_PALINIT", iff);
+        r.Run("VDP_DISPPAGE", iff, 1);
+        r.Run("VDP_VSCROLL", iff, 1);
+        r.Run("VDP_HSCROLL", iff, 1);
+        r.Run("VDP_WAIT", iff);
+    }
+
+    // --- 終わるときの戻し ---
+
+    [SkippableTheory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Restore_BeforeMode_StopsCommandAndScroll(int ver)
+    {
+        var r = new Rig(ver, 5);
+        r.Mem[0xFFF6] = r.Mem[0xFFFB] = r.Mem[0xFFFC] = 0x55;
+        r.Cpu.A = 0;
+        r.Run("VDPRESTORE", true);
+        var expect = new List<(int, int)> { (46, 0), (23, 0) };
+        if (ver >= 2) expect.AddRange(new[] { (26, 0), (27, 0) });
+        Assert.Equal(expect, r.V.Writes);
+        Assert.Equal(0, r.Mem[0xFFF6]);
+        Assert.Equal(ver >= 2 ? 0 : 0x55, r.Mem[0xFFFB]);
+        Assert.Equal(ver >= 2 ? 0 : 0x55, r.Mem[0xFFFC]);
+        Assert.Empty(r.Calslt);
+    }
+
+    [SkippableFact]
+    public void Restore_AfterMode_InitsPalette()
+    {
+        var r = new Rig(1, 0);
+        r.Cpu.A = 1;
+        r.Run("VDPRESTORE", true);
+        Assert.Equal(0, r.V.PortBytes);
+        var c = Assert.Single(r.Calslt);
+        Assert.Equal(0x0141, c.Ix);
+        Assert.Equal(SubSlot, c.Iy >> 8);
+    }
+
+    // --- msx2 の MSX2RESTORE から戻しを呼ぶ ---
+
+    private static readonly Lazy<Dictionary<string, int>> BaseSym = new(() => Msx2TrampolineTests.Assemble("libmsx2_base.asm", out BaseBin, BaseSource));
+    private static byte[] BaseBin = Array.Empty<byte>();
+
+    private static string BaseSource() =>
+        " ORG $0100\n"
+        + Msx2TrampolineTests.Fragment("libmsx2_base.asm", "MSX2RESTORE")
+        + Msx2TrampolineTests.Fragment("libmsx2_base.asm", "VDPEXITHOOK")
+        + "HTIMIBK: DS 5\nSCRMODBK: DB 0\nM2EXITVDP: DW 0\n"
+        + "HOOK:\n LD (HOOKA),A\n RET\nHOOKA: DB 0\n";
+
+    [SkippableTheory]
+    [InlineData(true, 5, 0)]
+    [InlineData(true, 0, 0)]    // モードが同じで CHGMOD を呼ばないときも、後の戻しを呼ぶ
+    [InlineData(false, 5, 0)]
+    [InlineData(false, 0, 0)]
+    public void Msx2Restore_CallsTheHookAroundChgmod(bool hooked, int scr, int saved)
+    {
+        var sym = BaseSym.Value;
+        var mem = new byte[0x10000];
+        BaseBin.CopyTo(mem, 0x0100);
+        mem[0xFCAF] = (byte)scr;
+        mem[sym["SCRMODBK"]] = (byte)saved;
+        var events = new List<string>();
+        var cpu = new Z80Bytes
+        {
+            Read = a => mem[a & 0xFFFF],
+            Write = (a, v) =>
+            {
+                mem[a & 0xFFFF] = (byte)v;
+                if (a == sym["HOOKA"]) events.Add($"hook{v}");
+            },
+            Out = (_, _) => { },
+            OnCall = (to, c) =>
+            {
+                if (to != 0x001C) return false;
+                events.Add($"calslt{c.IX:X4}");
+                return true;
+            },
+            SP = 0xF000,
+        };
+        if (hooked)
+        {
+            cpu.HL = sym["HOOK"];
+            Assert.Null(cpu.Call(sym["VDPEXITHOOK"]));
+        }
+        Assert.Null(cpu.Call(sym["MSX2RESTORE"]));
+        var expect = new List<string>();
+        if (hooked) expect.Add("hook0");
+        if (scr != saved) expect.Add("calslt005F");
+        if (hooked) expect.Add("hook1");
+        Assert.Equal(expect, events);
+        Assert.True(cpu.Iff);
+    }
+}

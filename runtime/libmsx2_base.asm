@@ -514,7 +514,10 @@ RET
 ; @resident shared
 ; @calls sWORK
 ; H.TIMI の 5 バイトを始まりの値に戻し、PSG の音量 (レジスタ 8〜10) を 0 にする。
-; 画面のモードが始まりと違えば CHGMOD で戻す (同じなら画面を消さない)
+; 画面のモードが始まりと違えば CHGMOD で戻す (同じなら画面を消さない)。
+; VDP の部品 (libmsx_vdp) が VDPEXITHOOK でつないだ戻し (M2EXITVDP、0 = 無し) を、CHGMOD の前に A = 0、
+; 後に A = 1 で呼ぶ (モードが同じで CHGMOD を呼ばないときも A = 1 で呼ぶ)。M2EXITVDP は SLANGINIT が WORK を
+; 0 にした後でつなぐので、ここへ来るときはいつも決まった値
 DI
 LD HL,HTIMIBK
 LD DE,$FD9F
@@ -531,14 +534,35 @@ INC A
 CP 11
 JR C,.vol
 EI
+XOR A
+CALL .vdp
 LD A,(SCRMODBK)
 LD HL,$FCAF
 CP (HL)
-RET Z
+JR Z,.same
 LD IX,$005F
 LD IY,($FCC0)
 CALL $001C
 EI
+.same
+LD A,1
+.vdp
+LD HL,(M2EXITVDP)
+INC H
+DEC H
+JR NZ,.call
+INC L
+DEC L
+RET Z
+.call
+JP (HL)
+
+
+; @name VDPEXITHOOK
+; @resident shared
+; @calls sWORK
+; 終わるときの VDP の戻し (HL) を MSX2RESTORE につなぐ (libmsx_vdp の始まりの処理が呼ぶ)。msxrom では何もしない
+LD (M2EXITVDP),HL
 RET
 
 
@@ -1253,7 +1277,7 @@ RET
 ; @name sWORK
 ; @resident shared
 ; @param_count 0
-; @works sXYADR:2,sKBFAD:128,sKBFAD0:1,sKBFAD1:1,sKBFADX:81,sPRBF:80,sSUBPS:2,sSUBBF:256,sSPBK:2,WBOOTBK:2,_CTCVEC:2,HTIMIBK:5,SCRMODBK:1,M2TRAMP:2,M2TRDRV:2,M2TRHOOKED:1,M2TRBAD:1
+; @works sXYADR:2,sKBFAD:128,sKBFAD0:1,sKBFAD1:1,sKBFADX:81,sPRBF:80,sSUBPS:2,sSUBBF:256,sSPBK:2,WBOOTBK:2,_CTCVEC:2,HTIMIBK:5,SCRMODBK:1,M2TRAMP:2,M2TRDRV:2,M2TRHOOKED:1,M2TRBAD:1,M2EXITVDP:2
 sCRTCD: DB $6F
 
 

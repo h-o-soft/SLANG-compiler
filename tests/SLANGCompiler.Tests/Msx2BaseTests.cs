@@ -38,6 +38,9 @@ public class Msx2BaseTests : IDisposable
         public int? SetupSp;               // M2TRSETUP を呼んだときの SP
         public byte[]? AtMain;             // MAIN を呼んだときのメモリー
         public readonly List<string> Calls = new();
+        /// <summary>中断のルーチンを登録したとき (_DEFAB) に読む WORK の番地と、その時の値</summary>
+        public int? HookAddr;
+        public int? HookAtDefab;
     }
 
     private List<string> SlangInit() => MiniZ80.Routine(_repo, "libmsx2_base.asm", "SLANGINIT")
@@ -81,7 +84,11 @@ public class Msx2BaseTests : IDisposable
                         return true;
                     }
                     case 0x6F: c.B = dos.DosverB; c.A = 0; return true;
-                    case 0x63: dos.Defab = c.DE; c.A = 0; return true;
+                    case 0x63:
+                        dos.Defab = c.DE;
+                        if (dos.HookAddr is int h) dos.HookAtDefab = mem[h] | mem[h + 1] << 8;
+                        c.A = 0;
+                        return true;
                 }
                 return false;
             },
@@ -148,6 +155,27 @@ public class Msx2BaseTests : IDisposable
             if (a is < 0xE000 or >= 0xF000)                     // (E000H〜 は MiniZ80 が字の置き場に使う)
                 Assert.True(mem[a] == before[a], $"{a:X4} が変わった");
         Assert.Equal(Wboot, mem[1] | mem[2] << 8);
+    }
+
+    /// <summary>
+    /// 終わるときの VDP の戻しの差し込み口 (M2EXITVDP) は WORK にある。VDP の部品を使わないプログラムでも、
+    /// SLANGINIT が WORK を 0 にするので、終わり方 (中断のルーチン・($0001)) をつないだ時にはもう 0
+    /// </summary>
+    [Fact]
+    public void ExitVdpHook_IsZeroBeforeExitPathsAreSet()
+    {
+        const int workEnd = 0x2000;
+        var (cpu, mem, dos) = Machine(workEnd, 2);
+        var hook = workEnd - 0x10;
+        cpu.PlaceLabel("m2exitvdp", hook);
+        for (var a = workEnd - 0x40; a < workEnd; a++) mem[a] = 0xFF;
+        dos.HookAddr = hook;
+
+        Assert.Equal("msx2exit", cpu.Run(SlangInit()));
+
+        Assert.NotNull(dos.HookAtDefab);
+        Assert.Equal(0, dos.HookAtDefab);
+        Assert.Equal(0, dos.AtMain![hook] | dos.AtMain[hook + 1] << 8);
     }
 
     [Theory]

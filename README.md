@@ -165,12 +165,62 @@ MSX の DOS (MSX-DOS2・Nextor・MSX-DOS1・似非DOS など) の上で動く CO
   - **ROM の中身 (BIOS の字の形など) を写すときは、`MSX_VWRITE_BIOS(元, VRAM, 長さ)`** を使います。0000H〜3FFFH を BIOS の ROM として読みます (4000H からはプログラムのメモリ)。例: `MSX_VWRITE_BIOS(MEMW[0xF920], 0x0800, 0x800)` (字の形を写す。`MSXGRP.LIB` の `MSX_GRPINIT` がこれを使います)。
   - **前の版から直しの要るプログラム:** msx2・msxlsx で、`MSX_VWRITE` に 0000H〜3FFFH の番地を渡して ROM の中身 (字の形など) を写していた物は、`MSX_VWRITE_BIOS` に替えてください。**直さないと、止まらずに画面が崩れます** (ROM の中身の代わりに、プログラムの中身が送られる)。番地は走るときの値なので、コンパイラでは見つけられません。
   - 長さ 0 は何もしません。msxrom でも同じ名前の関数が使え、意味も同じです。
-- **ランタイムに足した名前:** `MSX_VWRITE_BIOS`・`MSXLDIRVM`・`MSXTIMIHOOK`・`MSXTIMIUNHOOK`・`M2BDOS`・`M2TRAMPT`・`M2TRSETUP` などは、ランタイムの名前です。プログラムに同じ名前の関数があると、アセンブルで止まります。
+- **ランタイムに足した名前:** `MSX_VWRITE_BIOS`・`MSXLDIRVM`・`MSXTIMIHOOK`・`MSXTIMIUNHOOK`・`M2BDOS`・`M2TRAMPT`・`M2TRSETUP`・`M2EXITVDP`・`VDPEXITHOOK` などと、下の「MSX2 の VDP」の `VDP_` で始まる関数・`VDPBASE`・`VDPWORK`・`VDPRESTORE` などは、ランタイムの名前です。プログラムに同じ名前の関数があると、アセンブルで止まります。
 - **終わるときに戻す物:** MAIN から戻る・`STOP`・ウォームブート (0000H)・MSX-DOS2 の中断 (ディスクの誤りの中止・CTRL+STOP など) のどれで終わっても、割り込みの差し込み口 (H.TIMI)・PSG の音量・画面のモード (始まりと違うときだけ) を戻してから DOS に戻ります。`PSG_END` を呼ばずに終わっても、次のプログラムが落ちません。
+  - `VDP_` の関数を使うプログラムは、あわせて VDP のコマンドを止め、縦・横のスクロールを 0 にし、パレットを初めの色に戻します (下の「MSX2 の VDP」)。
   - 確かめた DOS: Nextor (openMSX、MSX-DOS2 の中断の道とウォームブート)・似非DOS (openMSX、ウォームブート)。
   - 字の出し入れ (PRINT・INKEY など) は BDOS の直の入出力を使うので、Ctrl+C では止まりません (1 行入力の間の Ctrl+C は ESC として返ります)。
 - **`SCREEN(x,y)`** は VRAM を読みます (SCREEN 0・1 のとき。ほかのモードでは 0)。
 - `#MODULE` (オーバーレイ) は、モジュールの番地を 0100H〜 の本体と重ならないように決めてください。
+
+### MSX2 の VDP (`libmsx_vdp`)
+
+MSX2・MSX2+・turbo R の VDP で、SCREEN 5 (256×212・16 色) と SCREEN 8 (256×212・256 色) に描きます。パレット・表示するページ・スクロールも変えられます。msx2・msxlsx・msxrom で使えます。
+
+```
+MSX_SCREEN(5);
+VDP_CLS(0, 4);                       // ページ 0 を色 4 で
+VDP_BFILL(10, 10, 60, 40, 15);       // 塗った四角
+VDP_PSET(100, 50, 8);
+VDP_PALETTE(15, 7, 3, 0);            // パレット 15 を R7 G3 B0 に
+```
+
+| 関数 | 働き |
+|---|---|
+| `VDP_CLS(p, c)` | ページ p (SCREEN 5 は 0〜3、8 は 0〜1) の見える所 (256×212) を色 c で埋める |
+| `VDP_PSET(x, y, c)` | 点 |
+| `VDP_POINT(x, y)` | 点の色を返す |
+| `VDP_BFILL(x1, y1, x2, y2, c)` | 塗った四角 (両端を含む、どちらの順でも) |
+| `VDP_LOGOP(op)` | この後の `VDP_PSET`・`VDP_BFILL` の論理演算。0 = そのまま・1 = AND・2 = OR・3 = XOR・4 = NOT。8〜12 は同じ演算で、色 0 の点を描かない (T つき)。始めは 0 |
+| `VDP_WAIT()` | 動いている VDP コマンドの終わりを待つ |
+| `VDP_PALETTE(n, r, g, b)` | パレット n (0〜15) を r・g・b (それぞれ 0〜7) にする |
+| `VDP_PALINIT()` | パレットを初めの色に戻す |
+| `VDP_DISPPAGE(p)` | 表示するページ。描く先は変えない |
+| `VDP_VSCROLL(y)` | 縦のスクロール (0〜255) |
+| `VDP_HSCROLL(x)` | 横のスクロール (0〜255、画面を左へ x ドット)。MSX2+ と turbo R だけ (MSX2 では何もしない) |
+
+**座標とページ:**
+
+- x は 0〜255。y は「ページ × 256 + 行」です。SCREEN 5 は 0〜1023 (4 ページ)、SCREEN 8 は 0〜511 (2 ページ)。
+- 描く先のページは y で決めます。`VDP_PSET(10, 256 + 20, 1)` はページ 1 の (10, 20) に描きます。「描く先のページ」という状態はありません。
+- **範囲の外は切り詰めて描きます** (ZX Spectrum Next の `L2_BFILL` と同じ)。全部が外なら何も描きません。`VDP_PSET` は点が外なら何もせず、`VDP_POINT` は 0 を返します。座標は符号付き (−32768〜32767) として読みます。
+
+**何もしない時:**
+
+- MSX1 では、どの関数も何もしません (`VDP_POINT` は 0)。
+- 描く関数 (`VDP_CLS`・`VDP_PSET`・`VDP_POINT`・`VDP_BFILL`・`VDP_DISPPAGE`) は、SCREEN 5・8 のときだけ働きます。パレット・スクロールは、どの画面のモードでも効きます。
+
+**気を付けること:**
+
+- 描く関数は、VDP にコマンドを出したら終わりを待たずに戻ります (次のコマンドの前に待ちます)。**`VDP_` の関数の後で、BIOS で VRAM・VDP を触る関数 (`MSX_SCREEN`・`MSX_VWRITE`・`MSX_VFILL`・`SET_VDP_REG` など) を使うときは、先に `VDP_WAIT()` を呼んでください。**
+- SCREEN 5・8 で VRAM に書くときは、`MSX_VWRITE`・`MSX_VFILL` (BIOS、番地は 16 ビット) でなく、`VDP_` の関数を使ってください。
+- 各ページの 212 行より下 (SCREEN 5 のページ 0・SCREEN 8 のページ 1 の 212〜255 行など) には、BIOS のスプライトの表・パレットの表があります。`VDP_CLS` はここを消しません。`VDP_BFILL` などでここに描くと、スプライトが崩れて見えることがあります。
+- SCREEN 5〜8 のスプライト (`MSXGRP.LIB`・`libmsx_spdrv`) はまだ使えません (SCREEN 1・2 向けです)。
+- VDP のポート (98H〜9BH) に直に書きます。BIOS を通さないので、スロットは替わりません。
+- VDP のポートを触る短い間だけ割り込みを止めます (BIOS の割り込みの処理もポートを読むため)。割り込みを止めて呼べば、止めたまま戻ります。割り込みから `VDP_` の関数を呼ばないでください。
+- 終わるとき (msx2・msxlsx) は、VDP のコマンドを止め、縦・横のスクロールを 0 にし、パレットを初めの色 (BIOS の `INIPLT`) に戻します。プログラムの前に DOS でパレットを変えていた場合も、初めの色に戻ります。msxrom では戻しません。
+- VRAM が 64KB の MSX2 では、SCREEN 5 のページ 2・3、SCREEN 8 のページ 1 がありません (描いても、ほかのページに重なります)。
+- 大きさ: `VDP_` の関数を 1 つ使うと約 400 バイト、全部で約 1KB 増えます。WORK は約 30 バイト。使わないプログラムも、終わるときの戻しの分 (コード 17 バイト・WORK 2 バイト) だけ増えます。
 
 ### msx2 の COM を ROM カートリッジにする (`--emit romdisk`)
 
@@ -229,6 +279,7 @@ RAM(WORK)は$C000からになります。
 - 1 行入力 (`GETL`・`GETLIN`・`LINPUT`・`INPUT`) は、最大 80 字です。80 字の後の字は入らず、BEEP が鳴ります。BS で 1 字消え、ESC で取り消し (lsx と同じ戻り値) です。`LINPUT` は、打った字だけを返します (`GETLIN` と同じ)。
 - `LOCATE(x, y)` は、ほかの env と同じく 0 から数えます。前は 1 つずれていました。
 - `SCREEN(x, y)` は、画面の字を VRAM から読みます (SCREEN 0・1)。
+- MSX2 の VDP の関数 (`VDP_CLS`・`VDP_PSET` など。msx2 の節の「MSX2 の VDP」) も使えます。終わるときの戻しはありません。
 
 ## pc80mk2 (PC-8001mkII)
 
@@ -359,6 +410,7 @@ SLANG Compilerはランタイムライブラリとして、`runtime/` フォル�
 * libmsxrom_input.asm — MSX ROM環境用入力
 * libmsx2_file.asm — MSX-DOS2用ファイル入出力
 * libmsx_grp.asm — MSXグラフィック
+* libmsx_vdp.asm — MSX2 の VDP (SCREEN 5・8 に描く・パレット・表示ページ・スクロール)
 * libmsx_psg.asm — MSX PSG音楽/効果音
 * libmsx_spdrv.asm — MSXスプライトドライバ
 * libmsx_iot.asm — MSX IoT
