@@ -75,14 +75,16 @@ OFFSET 定数式   コード生成時のオフセット
 スタックポインタ（SP）の初期値は、env に `stack_top` があり `stack_fixed` が無い環境（zxn・zxs。zxn のデフォルトは `$E000`）では、大域の
 `CONST __STACKTOP = 定数式;` で変更できる（Next の SLANG IDE と同じ名前・意味。SLANGINIT が `LD SP,__STACKTOP` を実行する）。
 値は 0〜65535 の数値でなければエラー（`CONST ASM`・CODE の CONST・小数・変数名もエラー）。
-`stack_fixed: true` の環境（msx2・msxlsx・msxrom。SP は OS や BIOS が用意したものを使う）では、`CONST __STACKTOP` を書くとエラーになる。
+`stack_fixed: true` の環境（msx2・msxlsx・msxrom）では、`CONST __STACKTOP` を書くとエラーになる。これらの環境の SP は、msx2・msxlsx では SLANGINIT が
+(0006H) − 256 に設定し、msxrom では BIOS が INIT を呼んだときのものをそのまま使う。env の `stack_top` は、下の領域の検査だけに使う。
 `stack_top` が無い環境では通常の CONST として扱う。
 
 env に `area_start`・`area_end`・`stack_size` がある環境（zxn・zxs・msx2・msxlsx・msxrom。zxn では 8000H〜FCFFH、1024 バイト）では、slangbuild がビルドの後に、
 コード（ORG〜プログラムの末尾）・WORK（WORK〜IY の領域の末尾）・スタック（`__STACKTOP` − `stack_size` を 16 バイト単位に切り下げたアドレス〜`__STACKTOP`）が、
-いずれも `area_start`〜`area_end` に収まり、互いに重ならないことを確認する。ちょうど隣接する場合はエラーにしない。FFFFH を越えて 0000H に回り込むものはエラーにする。
-Next の SLANG IDE のリンク時の検査と同じで、エラーメッセージも同じ（コードが範囲を越えた場合は `Code does not fit`、それ以外は `Areas overlap or leave 8000H-FCFFH`）。
-FD00H〜FFFFH は IDE の予約領域。6000H〜7FFFH（タイルマップなど）は検査の対象外。`#MODULE` のモジュールと、slangc だけで ASM を出力する場合は検査しない。
+いずれも `area_start` 以上 `area_end` 未満に収まり、互いに重ならないことを確認する。ちょうど隣接する場合はエラーにしない。FFFFH を越えて 0000H に回り込むものはエラーにする。
+env に `code_end` がある環境（msxrom）では、コードは `area_start` 以上 `code_end` 未満（4000H〜BFFFH）、WORK とスタックは `code_end` 以上 `area_end` 未満（C000H〜F37FH）に収まることを確認する。
+エラーメッセージは、コードが範囲を越えた場合は `Code does not fit`、それ以外は `Areas overlap or leave <範囲>`（zxn では `8000H-FCFFH`）。
+zxn の検査は Next の SLANG IDE のリンク時の検査と同じで、エラーメッセージも同じ。zxn では FD00H〜FFFFH は IDE の予約領域で、6000H〜7FFFH（タイルマップなど）は検査しない。`#MODULE` のモジュールと、slangc だけで ASM を出力する場合は検査しない。
 
 env に `norom: true` がある環境（現在は zxn のみ）では、大域の `CONST __NOROM = 1;` で、ROM を使うランタイムの関数を ROM を使わない版に置き換える。
 zxn で置き換わるのは次の 3 つ。置き換え先は、ランタイムの `runtime/libzxn_norom.asm` にある `名前__NOROM` の関数で、
@@ -120,7 +122,7 @@ env に `lowram: true` がある環境（現在は zxn のみ）では、大域�
 - 次の制限がある（コンパイラは検査しない）。
   - **ファイルの関数に渡す読み書きのバッファと、ファイル名の文字列は、4000H 以上のアドレスに置く**。0000H〜3FFFH を渡すと、呼び出し中はそこが ROM になっているので、エラーにならずにデータが届かない。
   - 0000H〜3FFFH のメモリの割り当てを変えない。具体的には、MMU0・1 の切り替え（`ZXN_SET_BANK_8K(0 か 1, …)` など）、`ZXN_BANK_SET_ESX`、`ZXN_ULA_SET_SHADOW`、
-    7FFDH・DFFDH・1FFDH・EFF7H への書き込み（Next はこれで MMU0・1 を ROM に戻す）、Layer 2 の読み書きのウィンドウを 0000H〜3FFFH に開くこと、をしない。
+    7FFDH・DFFDH・1FFDH・EFF7H への書き込み、Layer 2 の読み書きのウィンドウを 0000H〜3FFFH に開くこと、をしない。Next は 7FFDH などへの書き込みで MMU0・1 を ROM に戻すためである。
   - `ZXN_SETIM2` で独自の IM 2 にする場合は、割り込みのテーブルと割り込み処理を 4000H 以上に置き、割り込み処理の中で 0000H〜3FFFH を読み書きせず、ファイルの関数を呼ばない。
     ファイルの関数の呼び出し中は 0000H〜3FFFH が ROM になっていることと、`RST $08` を中継するラッパーが、関数の番号と呼び出し前の MMU0・1 の値の退避場所を 1 つしか持たないことが理由である。
     また、割り込み処理の中で、ポート 243BH・253BH を使って NextReg を選択して読み書きしない（`ZXN_READ_REG`・`ZXN_WRITE_REG`・`ZXN_SET_BANK_8K`・`GETKEY` などを呼ばない）。
@@ -191,8 +193,8 @@ FLOAT の値（FLOAT のリテラル・定数・変数・配列の要素、FLOAT
 
 #### FLOAT を含む定数式
 
-FLOAT を含む定数の四則演算（`5.0 / 2.0` など）は、FLOAT の値が必要な場所（FLOAT の変数への代入の値・FLOAT の引数・`FL$` の引数・
-FLOAT の局所変数の初期値・FLOAT の関数の戻り値）では、正しい値で畳み込む（2.5）。f24 で正確に表せない値（`1.0 / 3.0`）は
+小数部の無い FLOAT のリテラルを含む定数の四則演算（`5.0 / 2.0` など）は、FLOAT の値が必要な場所（FLOAT の変数への代入の値・FLOAT の引数・`FL$` の引数・
+FLOAT の局所変数の初期値・FLOAT の関数の戻り値）では、正しい値で畳み込む（2.5）。f24 で正確に表せない値（`1.0 / 3.0`）と、小数部のあるリテラルを含む式（`1.5 + 2.5`）は
 実行時に計算する。それ以外の場所（条件・添字・整数の代入先・CONST）では、整数として畳み込む（`5.0 / 2.0` は 2）。
 式はすべて16ビット長で演算を行う。
 
@@ -464,12 +466,12 @@ MYFUNC:
   - その env のランタイムに無い名前（名前空間付きの名前も含む）
   - 別名や `@calls` をたどった先の関数が出力するラベル（関数の名前・`名前_INITIALIZE`・`@works` のラベル・関数本体の中のラベル）の中に、
     本体の ASM に出力されるユーザー関数（本体の関数と、本体が呼ぶ `#MODULE` の関数）と同じ名前があるもの。リンクすると同じラベルが 2 つになるためである。
-    `@lib` の関数の名前・ワーク・関数本体の中のラベルは名前空間の中に出力されるので、衝突しない（初期化コードの中のラベルは名前空間の外に出力されるので確認する）
+    `@lib` の関数の名前・ワーク・関数本体の中のラベルは名前空間の中に出力されるので、衝突しない。初期化コードの中のラベルは名前空間の外に出力されるので、衝突しないことを確認する
   - プログラムのエントリ（`SLANGINIT` とその版）と、env が差し替えに使う版（`PRT__NOROM` のような `名前__版`）。
     別名や `@calls` をたどって到達する場合も同じ
   - `ZXN_MODULE` と、`@calls` をたどると `ZXN_MODULE` に到達する関数（`ZXN_MODULE(n)` は SLANG から呼ぶ）
 - 書いた名前そのもの（別名の場合は、そのランタイムの関数の名前）が、本体の ASM に出力されるユーザー関数と同じ名前ならエラー
-  （`@lib` の関数は除く。`#ASM` からは `名前空間.名前` で呼ぶので、ユーザー関数とは区別される）。
+  `@lib` の関数は除く。`#ASM` からは `名前空間.名前` で呼ぶので、ユーザー関数とは区別される。
   無視すると、その `#ASM` の `CALL` が、エラーにならずにユーザー関数を呼んでしまうためである。
   同梱のライブラリを取り込む場合は、本体の関数に `MULHLDE` という名前を付けられない
 - 関数の中の `#ASM` の `; @calls` は読まない（単なるコメント）。SLANG の `#IF` で除外された `#ASM` も読まない。
@@ -958,7 +960,7 @@ slangc source.SL
 各モジュールの変数は、モジュールごとに別のラベルと配置を持つ。ただし、値を保存・復元する処理は無いので、同じメモリ範囲に別のモジュールを読み込むと、変数の内容は上書きされることがある。
 
 - モジュール専用の変数の ASM のラベルは **`_V_M<N>_<NAME>`**（例: モジュール 0 の `X` は `_V_M0_X`）。メイン側の `.inc` には出力しない
-- 関数定義・`MACHINE`・`CONST` は、従来どおり大域の名前として登録する（メインからモジュールの関数を呼ぶ使い方を維持するため）
+- 関数定義・`MACHINE`・`CONST` は、メインからモジュールの関数を呼ぶ使い方を維持するため、従来どおり大域の名前として登録する
 - モジュール内の関数からは、メイン側の大域変数と、そのモジュール専用の変数の両方を参照できる。同じ名前の場合は、モジュール専用の変数が優先される
 - モジュール内の関数本体の **インライン `#ASM`** は、従来どおり使える
 - モジュールからは、本体で決まる名前も使える。レジスタ（`^HL`、`GETREG()` の後の `^CARRY` など）と、
@@ -1032,15 +1034,15 @@ END;
 
 以下、8K 単位のメモリの区画（MMU のスロット）を「窓」と呼ぶ。
 
-- `PAGE` は `RESIDENT` より前に書く。書かなければ従来どおり（ページを決めない、別の bin ファイルになる）。**Next の SLANG IDE では `PAGE` が必要**（IDE はページにしか書き出さない）
+- `PAGE` は `RESIDENT` より前に書く。書かなければ従来どおり（ページを決めない、別の bin ファイルになる）。**Next の SLANG IDE では `PAGE` が必要**。IDE はページにしか書き出さないためである
 - 1 つのモジュールは **8K の窓 1 つ** に収める（コード・Local モードのランタイム・モジュール専用のワークエリア）。窓はアドレスの上位 3 ビットで決まる。
   使える窓は **0000H〜3FFFH と 8000H〜DFFFH**（4000H〜7FFFH と E000H〜FFFFH は使えない。IDE と同じ）。
   4000H〜5FFFH は ULA の画面と NextZXOS の変数の領域で、`PRINT` が画面に書き込むほか、NEX（IM 1）では割り込みが毎フレーム 5C00H 以降（FRAMES など）に書き込むため、
   そこに割り当てたページが壊れる
 - ページは 18〜222（0〜17 は NextZXOS が使う）。**配布するプログラムでは 30〜55**（IDE のユーザー用のページ。1MB の機種でも 2MB の機種でも同じ番号）から選ぶとよい。モジュールどうしで同じページを指定するとエラー
-- 0000H〜3FFFH の窓を使うには `CONST __LOWRAM = n` が必要（コードを 0000H〜3FFFH に置けるようになる）。0000H〜1FFFH のモジュールは 0010H から配置し（0000H〜000FH はランタイムが使う）、ページは n にする。
-  2000H〜3FFFH のモジュールのページは n 以外にする。ほかの窓のモジュールは、ページ n と n+1 を使えない（起動時にページ n の 0008H に JP を書き込むため）
-- PAGE を指定したモジュールの中では `WORK` を書けない（モジュール専用のワークエリアはコードの直後に置く）
+- 0000H〜3FFFH の窓を使うには `CONST __LOWRAM = n` が必要で、これでコードを 0000H〜3FFFH に置けるようになる。0000H〜000FH はランタイムが使うので、0000H〜1FFFH のモジュールは 0010H から配置し、ページは n にする。
+  2000H〜3FFFH のモジュールのページは n 以外にする。起動時にページ n の 0008H に JP を書き込むので、ほかの窓のモジュールはページ n と n+1 を使えない
+- PAGE を指定したモジュールの中では `WORK` を書けない。モジュール専用のワークエリアはコードの直後に置く
 - **窓が同じモジュールどうしの呼び出しはエラー**（本体の関数を経由して到達するものも含む）。窓が違うモジュールどうしは呼び出せる（両方を割り当てておく）。
   呼び出しは、関数の呼び出しと、`#ASM` の中で名前を書いた `CALL` の行（`CALL 名前`・`CALL Z,名前`。大文字・小文字は区別しない）からたどる。
   `CALL(アドレス)`・関数のアドレスを使った呼び出し・`#ASM` の中の間接ジャンプ（`JP (HL)` など）は確認しないので、窓が同じモジュールに対しては使わないこと
@@ -1049,7 +1051,7 @@ END;
 - **`ZXN_MODULE(n)`**: モジュール n（#MODULE を書いた順に 0 から数える）のページを、そのアドレスの窓に割り当てる（NEXTREG を 1 回実行する）。slangc が本体にテーブル（`__MODTBL`、モジュールごとに 2 バイト）を出力する。
   - **本体からだけ呼ぶ**。モジュールの関数から静的にたどって到達するもの（本体の関数を経由するものや、`#ASM` の `CALL` の行も含む）はエラー。自分の窓を割り当て直すと、戻り先が無くなるためである
   - 使う場合は、すべてのモジュールに `PAGE` が必要（無ければエラー）。n の範囲は確認しない
-  - モジュールの関数を呼ぶ前に、自動でページを割り当てることはしない（割り当てるのは呼び出す側の責任。コードを大きくしないため）
+  - コードを大きくしないため、モジュールの関数を呼ぶ前に自動でページを割り当てることはしない。割り当てるのは呼び出す側の責任である
   - サンプルは `examples/zxn/MODULE.SL`（`make module`）
 - ページに書き込むには `slangbuild --emit nex`（次の節）を使う
 
@@ -1103,11 +1105,11 @@ Next の SLANG IDE の EXTEND W と同じ形式で、内容は次のとおり。
 | モジュール ↓ \ 関数 → | Local（関数側で指定なし） | Shared |
 |---|---|---|
 | Local（モジュール側のデフォルト） | local | local（モジュール側の Local が優先） |
-| Resident                    | local（関数側の指定が優先） | **shared**（メモリを節約できる） |
+| Resident                    | local（関数側の指定が優先。メインにも含まれる関数はメインのものを使う） | **shared**（メモリを節約できる） |
 
 メモリを節約できるのは **Resident と Shared の組み合わせだけ**。共有しても安全な関数だけを明示的に集約し、
 `@resident local` を指定した関数（自己書き換えをする関数や、オーバーレイごとのワークエリアを持つ関数など）は、
-`#MODULE RESIDENT` でもオーバーレイの中に複製する（安全のため）。
+`#MODULE RESIDENT` でもオーバーレイの中に複製する。ただし、同じ関数がメインにも含まれる場合は、属性にかかわらずオーバーレイからメインのものを呼び、複製しない。
 
 #### 既存の環境での対応状況
 
@@ -1183,7 +1185,7 @@ slangbuild <input.SL> [options]
 - `--emit disk` だけを指定した場合: 出力先は `<output_prefix>.d88`（`-o build/PROG --emit disk` なら `build/PROG.d88`）
 - `--disk-image <p>` を指定すると、任意の出力先に書き込める
 - `--disk-template <p>` で、env ファイルの `disk.template` を上書きできる（インストールした環境にテンプレートが無い場合の代わりや、別のテンプレートを試す場合に使う）
-- `--disk-image` / `--disk-template` を `--emit bin`（デフォルト）と一緒に指定すると **エラー** になる（指定の誤りを防ぐため）
+- 指定の誤りを防ぐため、`--disk-image` / `--disk-template` を `--emit bin`（デフォルト）と一緒に指定すると **エラー** になる
 
 #### 動作モード (自動で選択)
 
@@ -1210,20 +1212,20 @@ slangbuild <input.SL> [options]
   リポジトリのルートの `tools/`
 - **HuDisk**（`--emit disk` の `tool: hudisk`）: `--hudisk` → `HUDISK_PATH` 環境変数
   → 同梱の `{baseDir}/tools/HuDisk.exe` → 同梱の `{baseDir}/../tools/HuDisk.exe` → install dir → `PATH` → リポジトリのルート。
-  Windows では `.exe` を直接実行し、**Linux/macOS では mono で起動する**（setupenv が
-  取得する `HuDisk.exe` は ho-ogino/HuDisk の fork の .NET アセンブリのため）
+  Windows では `.exe` を直接実行し、**Linux/macOS では mono で起動する**。setupenv が
+  取得する `HuDisk.exe` は ho-ogino/HuDisk の fork の .NET アセンブリのためである
 - **udostool**（`--emit disk` の `tool: udostool`）: `--udostool` → `UDOSTOOL_PATH`
   環境変数 → 同梱の `{baseDir}/tools/udostool.exe` → 同梱の `{baseDir}/../tools/udostool.exe` → install dir → `PATH` → リポジトリの
-  ルート。Windows では `.exe` を直接実行し、**Linux/macOS では mono で起動する**
-  （Bookworm's Library が公開している汎用ディスクルーチンの .NET アセンブリで、リポジトリに
-  同梱しているので setupenv で取得する必要はない）
+  ルート。Windows では `.exe` を直接実行し、**Linux/macOS では mono で起動する**。
+  udostool は Bookworm's Library が公開している汎用ディスクルーチンの .NET アセンブリで、リポジトリに
+  同梱しているので setupenv で取得する必要はない
 - **mzd88**（`--emit disk` の `tool: mzd88`）: `--mzd88` → `MZD88_PATH` 環境変数の後、まず `mzd88(.exe)` という名前で、同梱の `{baseDir}/tools/` → 同梱の `{baseDir}/../tools/` → install dir → `PATH` → リポジトリのルートの順に探す。見つからなければ、RID の付いた名前（`mzd88-<rid>`）で同じ順に探す
 
 配布用のスクリプト（`Makefile.dist` / `publish.sh`）では、`PATH` を優先すると結果が環境に左右されるので、
 `--slangc` / `--asm` / `--ndc` / `--hudisk` / `--udostool` を明示的に指定している。
 ライセンスの都合で同梱できない `ndc` / `HuDisk.exe` は、setupenv（開発時は `make setup-tools`）がダウンロードして `tools/` に配置し、
-`./install.sh`（または `make install`）で `~/.config/SLANG/tools/` にコピーする
-（`udostool.exe` はリポジトリに同梱しているので、ダウンロードは不要）。
+`./install.sh`（または `make install`）で `~/.config/SLANG/tools/` にコピーする。
+`udostool.exe` はリポジトリに同梱しているので、ダウンロードは不要。
 
 #### pc88mk2sr のディスク内のファイル名 (libp88_file の API との対応)
 
@@ -1260,7 +1262,7 @@ END;
 ```
 
 VSYNC に同期した処理が不要な場合は、`USE_GAMEVSYNC` も `GAMEVSYNC` 関数も書かなくて
-よい（VRTC 割り込み自体は発生し続けるが、何も呼ばないので軽い）。
+よい。VRTC 割り込み自体は発生し続けるが、何も呼ばないので軽い。
 
 ---
 
@@ -1305,8 +1307,8 @@ Pass 3: combined imports.asm を生成 (user function は ExportedFunctionTable
 ```
 
 `-nsa`（no super-assemble）は **prelink モードのときだけ** 指定し、Pass 1 と
-Pass 3 で同じターゲット内のラベルのアドレスが一致するようにする（二段
-モードでは、単段モードと同じ動作にするため指定しない）。
+Pass 3 で同じターゲット内のラベルのアドレスが一致するようにする。二段
+モードでは、単段モードと同じ動作にするため指定しない。
 
 ---
 
@@ -1328,7 +1330,7 @@ make ENV=cpm TARGET=examples/MODTEST_RESIDENT run
 環境ごとの処理は次のとおり:
 - **lsx / x1**（D88、ndc）: `Makefile.dist` の `disk_image` ターゲットが `slangbuild --emit disk` を呼ぶ。slangbuild は env ファイルの `disk:` セクション（`template`、`tool: ndc`、`main_name: PROG.COM`、`overlay_name: M{index}.BIN`）を読み、テンプレートの d88 を **コピーしてから**、`ndc P` で `PROG.COM` と `M0.BIN` などを書き込む（テンプレート自体は変更しない）
 - **sos / sosx1**（D88、HuDisk）: 同じく `slangbuild --emit disk --hudisk` を呼ぶ。env ファイルには `tool: hudisk` と `main_load: "$3000"` / `main_exec: "$3000"` / `overlay_load: "$3000"` があり、HuDisk を `-a <d88> <file> -r <load> -g <exec>` で起動する（Linux/macOS では mono で起動）
-- **pc88mk2sr**（D88、udostool）: 同じく `slangbuild --emit disk --udostool` を呼ぶ。env ファイルには `tool: udostool`、`main_name: "$1A00.$$$"`（ORG の 16 進数をそのままファイル名にしたもの）、`overlay_name: M{index}.BIN`、`system_files`（IPL/SUB/SYS のパスとフラグ）がある。テンプレートをコピーし、udostool で IPL/SUB/SYS を書き込み、main とオーバーレイを作業用のディレクトリにまとめてコピーしてから、`udostool disk <staging>` で 1 回で書き込む（Linux/macOS では mono で起動）
+- **pc88mk2sr**（D88、udostool）: 同じく `slangbuild --emit disk --udostool` を呼ぶ。env ファイルには `tool: udostool`、`main_name: "$1A00.$$$"`（ORG の 16 進数をそのままファイル名にしたもの）、`overlay_name: M{index}.BIN`、`system_files`（IPL/SUB/SYS のパスとフラグ）がある。テンプレートをコピーし、udostool で IPL/SUB/SYS を書き込み、main とオーバーレイを作業用のディレクトリにまとめてコピーしてから、`udostool disk <staging>` で一括して書き込む（Linux/macOS では mono で起動）
 - **cpm**（RunCPM）: `tools/runcpm.{sh,bat}` が、作業用のディレクトリに `PROG._m*.bin` を `M<N>.BIN` という名前でコピーしてから RunCPM を起動する
 
 `slangbuild input.SL -E lsx --emit disk --disk-image out.d88` のように直接呼び
@@ -1367,7 +1369,7 @@ libraries:
 | 未指定 / `bin` | `.bin` 拡張子、AILZ80ASM `-bin <path>`（デフォルト） |
 | `cmt` | `.cmt` 拡張子、AILZ80ASM `-cmt <path> -gap 0`（`-bin` の代わりに `-cmt` を渡し、`-gap 0` を追加する） |
 | `c_source` | C のソースを出力する（`backend: oscar_c` の環境（c64）専用） |
-| その他（`rom` / `sna` など） | env ファイルの読み込み時に `InvalidDataException` でエラーにする（書き誤りを早く見つけるため） |
+| その他（`rom` / `sna` など） | 書き誤りを早く見つけるため、env ファイルの読み込み時に `InvalidDataException` でエラーにする |
 
 `make ENV=pc80mk2 build / run / disk_image` のどれでも `examples/PROG.cmt`
 が生成され、M88 などのエミュレータで CLOAD で読み込める（`Makefile.dist`
@@ -1397,8 +1399,8 @@ overlay._mN.cmt** の順に結合して 1 つの cmt ファイルにする（以
 テープ上では各ブロックに CMT のヘッダが必要なので、オーバーレイも main と同じ CMT 形式で出力してから結合する。
 
 結合の動作:
-- 結合した結果で main.cmt を上書きする（同じディレクトリの一時ファイルに書いてから、上書きの移動で置き換える。
-  削除してから移動する方法では、途中で失敗したときにファイルが無い状態になるため）
+- 結合した結果で main.cmt を上書きする。同じディレクトリの一時ファイルに書いてから、そのファイルを移動して main.cmt を置き換える。
+  削除してから移動する方法では、途中で失敗したときにファイルが無い状態になるためである
 - cmt_concat のパスにファイルが無い場合はエラー
 - 結合に使った overlay._mN.cmt は、中間ファイルとして削除する（`--keep-asm` を指定したときだけ残す）
 - `cmt_concat` は `output: cmt` の環境専用（bin や未指定の環境で指定すると、
@@ -1479,13 +1481,13 @@ overlay_pad_align: 8192     # 各 overlay を 8KB 倍数に切り上げ
 
 | フィールド | 内容 |
 |---|---|
-| `bin_pad_size:`（整数） | main の bin の **固定のバイト数**。パディングの後は必ずこのサイズになる。元のサイズがこれを超えている場合は、`slangbuild: bin_pad_size: bin size N byte exceeds target ...` のエラーで終了する（終了コード 1。黙って切り詰めないため） |
+| `bin_pad_size:`（整数） | main の bin の **固定のバイト数**。パディングの後は必ずこのサイズになる。元のサイズがこれを超えている場合は、`slangbuild: bin_pad_size: bin size N byte exceeds target ...` のエラーで終了する（終了コード 1）。黙って切り詰めることはしない |
 | `overlay_pad_align:`（整数） | 各オーバーレイの bin を、指定した値の **倍数に切り上げて** パディングする。上限は無い。空のオーバーレイには何もしない |
 
 両方に共通する動作:
 - null・0・負の値はパディングしない（従来どおり。読み込み時に null と同じに扱う）
-- `output: cmt` の環境で指定すると、env ファイルの読み込み時に `InvalidDataException` で
-  エラーにする（CMT のヘッダを含む bin にパディングしても意味が無いため）
+- CMT のヘッダを含む bin にパディングしても意味が無いので、`output: cmt` の環境で指定すると、env ファイルの読み込み時に
+  `InvalidDataException` でエラーにする
 - 拡張した領域には slangbuild が 0 を書き込む（`dd if=/dev/zero conv=notrunc` と同じ。Windows / Linux / macOS で同じ動作）
 
 VGS-Zero（https://github.com/suzukiplan/vgszero）は 8KB 単位のバンク切り替えを
