@@ -1438,6 +1438,9 @@ JP      HUFS_RETCY
 ; FREAD(fn, addr, size) / FWRITE(fn, addr, size)
 ; ========================================================================
 ; 戻り値: 読んだ / 書いたバイト数 (size は 0〜$FEFF)。途中でエラーになったら、そこまでの数を返し、エラーは FERR で取る
+; FREAD は、位置がレコードの頭で、頼まれた残りもファイルの残りも 256 バイト以上の所は、レコードを緩衝を通さずに
+; addr へ直接読む (速い)。そのほかの所は 1 バイトずつ緩衝から写す。エラーのときは、addr の「返した数」までが正しい中身で、
+; その後ろ 256 バイトまで (size の中) は中身が決まらない (失敗したレコードを直接読みかけたため)。それより後ろは変えない
 
 ; @name FREAD
 ; @resident shared
@@ -1451,6 +1454,51 @@ LD      HL, 0
 LD      A, B
 OR      C
 JR      Z, .done
+; 速い道: 位置がレコードの頭で、頼まれた残りもファイルの残りも 256 バイト以上なら、そのレコードを
+; 緩衝を通さずに読む先へ直接読む (1 バイトずつだと、レコードごとにディスクがほぼ 1 周するのを待つ)
+LD      A, (IX+4)
+OR      A
+JR      NZ, .slow               ; レコードの途中
+LD      A, B
+OR      A
+JR      Z, .slow                ; 頼まれた残りが 256 より少ない
+LD      A, (IX+5)
+SUB     (IX+8)
+LD      A, (IX+6)
+SBC     A, (IX+9)
+JR      NC, .slow               ; 位置のレコード >= 長さのレコード (ファイルの残りが 256 より少ない)
+PUSH    HL
+PUSH    DE
+PUSH    BC
+CALL    HUFS_FLUSH              ; 緩衝に変更があれば先に書く (ディスクから直接読むので)
+JR      C, .ferr
+LD      L, (IX+5)
+LD      H, (IX+6)
+CALL    HUFS_LOCATE             ; DE = ディスクのレコード番号
+JR      C, .ferr
+POP     BC
+POP     HL                      ; 読む先
+PUSH    HL
+PUSH    BC
+CALL    HUFS_RD
+JR      C, .ferr                ; 失敗: 読む先のこのレコードの 256 バイトは、中身が決まらない
+POP     BC
+POP     DE
+POP     HL
+INC     (IX+5)                  ; 位置を 1 レコード進める
+JR      NZ, .adv
+INC     (IX+6)
+.adv:
+INC     D                       ; 読む先 += 256
+DEC     B                       ; 残り -= 256
+INC     H                       ; 読んだ数 += 256
+JR      .l
+.ferr:
+POP     BC
+POP     DE
+LD      (IX+15), A
+JR      .eof
+.slow:
 PUSH    HL
 PUSH    DE
 PUSH    BC
