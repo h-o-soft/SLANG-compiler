@@ -107,6 +107,8 @@ internal sealed class Z80Bytes
         switch (op)
         {
             case 0: r = A + v; Cy = r > 0xFF; A = r & 0xFF; break;        // ADD
+            case 1: r = A + v + (Cy ? 1 : 0); Cy = r > 0xFF; A = r & 0xFF; break;   // ADC
+            case 3: r = A - v - (Cy ? 1 : 0); Cy = r < 0; A = r & 0xFF; break;      // SBC
             case 2: r = A - v; Cy = r < 0; A = r & 0xFF; break;           // SUB
             case 4: A &= v; Cy = false; break;                            // AND
             case 5: A ^= v; Cy = false; break;                            // XOR
@@ -136,13 +138,19 @@ internal sealed class Z80Bytes
             case 0x0F: Cy = (A & 1) != 0; A = A >> 1 | (Cy ? 0x80 : 0); return true;          // RRCA
             case 0x1F: { var c = Cy; Cy = (A & 1) != 0; A = A >> 1 | (c ? 0x80 : 0); return true; }  // RRA
             case 0x37: Cy = true; return true;                                                 // SCF
+            case 0x3F: Cy = !Cy; return true;                                                  // CCF
             case 0x08: (A, A2) = (A2, A); { var f = F; F = F2; F2 = f; } return true;        // EX AF,AF'
             case 0xD9:
                 (B, B2) = (B2, B); (C, C2) = (C2, C); (D, D2) = (D2, D);
                 (E, E2) = (E2, E); (H, H2) = (H2, H); (L, L2) = (L2, L); return true;      // EXX
             case 0x18: { var e = (sbyte)Fetch(); PC = PC + e & 0xFFFF; return true; }
+            case 0x10: { var e = (sbyte)Fetch(); B = B - 1 & 0xFF; if (B != 0) PC = PC + e & 0xFFFF; return true; }   // DJNZ
             case 0x20 or 0x28 or 0x30 or 0x38:
                 { var e = (sbyte)Fetch(); if (Cond(op >> 3 & 3)) PC = PC + e & 0xFFFF; return true; }
+            case 0x02: Write(BC, A); return true;                                              // LD (BC),A
+            case 0x0A: A = Read(BC); return true;                                              // LD A,(BC)
+            case 0x12: Write(DE, A); return true;                                              // LD (DE),A
+            case 0x1A: A = Read(DE); return true;                                              // LD A,(DE)
             case 0x22: Write16(Fetch16(), HL); return true;
             case 0x2A: HL = Read16(Fetch16()); return true;
             case 0x32: Write(Fetch16(), A); return true;
@@ -163,8 +171,27 @@ internal sealed class Z80Bytes
             case 0xCB:
                 {
                     var o = Fetch();
-                    Assert.True((o & 0xC0) == 0x40, $"扱えない命令 CB {o:X2}");                // BIT b,r だけ
-                    Z = (Reg(o & 7) >> (o >> 3 & 7) & 1) == 0;
+                    var reg = o & 7;
+                    var bit = o >> 3 & 7;
+                    switch (o & 0xC0)
+                    {
+                        case 0x40: Z = (Reg(reg) >> bit & 1) == 0; return true;            // BIT b,r
+                        case 0x80: SetReg(reg, Reg(reg) & ~(1 << bit)); return true;       // RES b,r
+                        case 0xC0: SetReg(reg, Reg(reg) | 1 << bit); return true;          // SET b,r
+                    }
+                    var v = Reg(reg);
+                    int res;
+                    switch (bit)
+                    {
+                        case 2: res = (v << 1 | (Cy ? 1 : 0)) & 0xFF; Cy = (v & 0x80) != 0; break;   // RL
+                        case 3: res = v >> 1 | (Cy ? 0x80 : 0); Cy = (v & 1) != 0; break;            // RR
+                        case 4: res = v << 1 & 0xFF; Cy = (v & 0x80) != 0; break;                    // SLA
+                        case 5: res = v >> 1 | v & 0x80; Cy = (v & 1) != 0; break;                   // SRA
+                        case 7: res = v >> 1; Cy = (v & 1) != 0; break;                              // SRL
+                        default: throw new Xunit.Sdk.XunitException($"扱えない命令 CB {o:X2}");
+                    }
+                    SetReg(reg, res);
+                    S = (res & 0x80) != 0; Z = res == 0;
                     return true;
                 }
             case 0xED:
@@ -240,6 +267,7 @@ internal sealed class Z80Bytes
                     case 0: if (Cond(op >> 3 & 7)) PC = Pop(); return true;                 // RET cc
                     case 1: { var v = Pop(); if ((op >> 4 & 3) == 3) { A = v >> 8; F = v & 0xFF; } else SetPair(op >> 4 & 3, v); return true; }
                     case 2: { var to = Fetch16(); if (Cond(op >> 3 & 7)) PC = to; return true; }  // JP cc
+                    case 4: { var to = Fetch16(); if (Cond(op >> 3 & 7)) Call16(to); return true; }  // CALL cc
                     case 5: Push(Pair(op >> 4 & 3)); return true;                           // PUSH rr (AF は上)
                     case 6: Alu(op >> 3 & 7, Fetch()); return true;                         // ALU n
                 }
