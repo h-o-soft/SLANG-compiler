@@ -17,6 +17,8 @@ internal sealed class Z80Bytes
     public bool PV;
     /// <summary>EI を通った数</summary>
     public int EiCount;
+    /// <summary>割り込みを止めたまま続けて動かした命令の数の、いちばん長い所 (Call の中)</summary>
+    public int LongestDi;
     /// <summary>LD A,I の P/V を、IFF の代わりに 0 にするか (NMOS の Z80 の、LD A,I の最中に割り込みを受けたときのまね)</summary>
     public Func<bool>? LdAiMisses { get; init; }
 
@@ -49,12 +51,14 @@ internal sealed class Z80Bytes
     public int? Call(int at)
     {
         var sp0 = SP;
+        var diRun = 0;
         Push(0);
         PC = at;
         for (var steps = 0; ; steps++)
         {
             Assert.True(steps < MaxSteps, "終わらない");
             if (SP == sp0 && PC == 0) return null;
+            if (Iff) diRun = 0; else if (++diRun > LongestDi) LongestDi = diRun;
             var pc = PC;
             if (!Step()) return pc;
         }

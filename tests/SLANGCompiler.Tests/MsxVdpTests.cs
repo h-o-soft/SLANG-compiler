@@ -741,6 +741,26 @@ public class MsxVdpTests
         Assert.Equal(ei0, r.Cpu.EiCount);
     }
 
+    /// <summary>
+    /// 割り込みを止めたまま続けて動かす命令の数に上限がある (画面の外の点が長く続く線・長い PUT・多くの点の線)。
+    /// 上限は、1 点・1 バイト・1 コマンドの間の命令の数 (数十) に余裕を見た値
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("VDP_LINE", new[] { -4096, 0, 0, 0, 1 })]          // 4096 点が画面の外
+    [InlineData("VDP_LINE", new[] { -4096, -4000, 4095, 4000, 1 })]
+    [InlineData("VDP_LINE", new[] { 0, 0, 255, 511, 1 })]           // LINE コマンド (SCREEN 8 の範囲の中)
+    [InlineData("VDP_PUT", new[] { 0, 0, 64, 64, 0x2000 })]
+    [InlineData("VDP_BOX", new[] { -10, -10, 300, 1100, 1 })]
+    [InlineData("VDP_COPY", new[] { -20, -10, 60, 40, 230, 190 })]
+    public void InterruptsAreNeverOffForLong(string name, int[] args)
+    {
+        var r = new Rig(1, 8);
+        r.V.BusyPerCommand = 3;
+        r.Cpu.LongestDi = 0;
+        r.Run(name, true, args);
+        Assert.True(r.Cpu.LongestDi < 400, $"{name}: 割り込みを止めたまま {r.Cpu.LongestDi} 命令");
+    }
+
     [SkippableTheory]
     [InlineData(true)]
     [InlineData(false)]

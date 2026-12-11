@@ -1010,6 +1010,7 @@ LD HL,(VDPLNX)
 INC HL
 LD (VDPLN),HL           ; 点の数 = 長い方 + 1
 .walk
+CALL VDPOPEN            ; 画面の外の点が続いても、1 点ごとに割り込みを通す
 LD HL,(VDPLX)
 LD DE,(VDPLY)
 CALL VDPINXY
