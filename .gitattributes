@@ -1,1 +1,3 @@
 runtime/mz2500/*.bsd -text
+# 同梱する ROM ディスクの道具は、作者の配る物のバイトのまま (THIRD_PARTY_NOTICES.md の SHA-256 と同じ) に保つ
+tools/romdisk/* -text

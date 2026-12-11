@@ -12,6 +12,14 @@ namespace SLANGCompiler.Build;
 /// </summary>
 public class ToolResolver
 {
+    /// <summary>
+    /// setupenv で取ってくる道具 (AILZ80ASM・ndc・HuDisk) が無いときの案内。配布 zip から入れた人と、開発の木の人の両方に向ける
+    /// </summary>
+    public const string SetupHint =
+        "If you installed from a release zip: run setupenv in the extracted folder "
+        + "(./setupenv.sh on Linux/macOS, setupenv.bat on Windows), then run install again. "
+        + "In a source tree: make setup-tools.";
+
     private static bool IsWindows => RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
     private static string ExeSuffix => IsWindows ? ".exe" : "";
 
@@ -144,7 +152,7 @@ public class ToolResolver
     /// <summary>
     /// ROM ディスクの道具 (DISK ROM Lite・似非DOS) の置き場 (romdisk/)。$SLANG_ROMDISK_DIR → {baseDir}/tools/romdisk →
     /// {baseDir}/../tools/romdisk → install dir (tools/romdisk) → repo root の tools/romdisk。どれも無ければ、最初の候補を返す
-    /// (中身が無ければ RomDiskBuilder.LoadTools が「make setup-tools」の文で止める)
+    /// (中身が無ければ RomDiskBuilder.LoadTools が「SLANG に入っている物なので入れ直す」の文で止める)
     /// </summary>
     public string ResolveRomDiskDir()
     {
@@ -217,8 +225,7 @@ public class ToolResolver
         throw new FileNotFoundException(
             "AILZ80ASM not found. Tried: --asm, $AILZ80ASM_PATH, PATH, bundled "
             + "{baseDir}/tools, {baseDir}/../tools, install dir tools/, and repo root. "
-            + "Run `make setup-tools` and `make install` to populate, "
-            + "or specify --asm <path> explicitly.");
+            + SetupHint + " Or specify --asm <path> explicitly.");
     }
 
     /// <summary>
@@ -264,7 +271,7 @@ public class ToolResolver
         throw new FileNotFoundException(
             "ndc not found. Tried: --ndc, $NDC_PATH, bundled "
             + "{baseDir}/tools, {baseDir}/../tools, install dir tools/, PATH, and repo root. "
-            + "Run `make setup-tools` to download, or specify --ndc <path> explicitly.");
+            + SetupHint + " Or specify --ndc <path> explicitly.");
     }
 
     /// <summary>
@@ -328,7 +335,7 @@ public class ToolResolver
         throw new FileNotFoundException(
             "HuDisk not found. Tried: --hudisk, $HUDISK_PATH, bundled "
             + "{baseDir}/tools, {baseDir}/../tools, install dir tools/, PATH, and repo root. "
-            + "Run `make setup-tools` to download, or specify --hudisk <path> explicitly.");
+            + SetupHint + " Or specify --hudisk <path> explicitly.");
     }
 
     /// <summary>
@@ -493,7 +500,8 @@ public class ToolResolver
             "mzd88 not found. Tried: --mzd88, $MZD88_PATH, bundled "
             + "{baseDir}/tools, {baseDir}/../tools, install dir tools/, PATH, and repo root "
             + $"(searched names: {string.Join(", ", names)}). "
-            + "Run `make setup-tools` to populate, or specify --mzd88 <path> explicitly.");
+            + "mzd88 comes with SLANG (tools/mzd88): reinstall SLANG from the release zip, "
+            + "or specify --mzd88 <path> explicitly.");
     }
 
     /// <summary>

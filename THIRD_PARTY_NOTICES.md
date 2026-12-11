@@ -133,6 +133,38 @@ zxn の `CONST __NOROM = 1;` で PRINT が使う字の形 (`runtime/libzxn_norom
 
 ---
 
+## MSX の ROM ディスクの道具 (Tablacus DISK ROM Lite・似非DOS for MSX)
+
+msx2・msxlsx の `slangbuild --emit romdisk` (組んだ COM を MSX の ROM カートリッジの像にする) が使う物。作った `.ROM` の中にも入る (slangbuild は `.ROM` の横に、2 つのライセンスの文を `<名前>.ROM.LICENSES.txt` として書く)。
+
+| 配布物名 | repo・配布 zip の配置先 | SHA-256 | 取り出し元 |
+|---|---|---|---|
+| `DISKROM64K.BIN` | `tools/romdisk/DISKROM64K.BIN` | `ac6573912a95dafc1f044209a45b6d05419e4df665aef3759e2ed264a7f21aa3` | Tablacus DISK ROM Lite 0.7.4.6 の zip |
+| `DISKROM64K32.BIN` | `tools/romdisk/DISKROM64K32.BIN` | `df030c371ba249413501ddf752e8812d926f84ea331d1185030d48be8001bca8` | 同じ |
+| `td24kb.dsk` (24KB のディスクの型) | `tools/romdisk/td24kb.dsk` | `e25b3f4ca259f35a2ee88fd6c5eb361595ef52a2328623d2101fbafa8cdfcc0e` | 同じ |
+| `dosformsx.dsk` (似非DOS の起動ディスク。中は `COMMAND.COM`・`DOS.SYS`) | `tools/romdisk/dosformsx.dsk` | `82a4bda1bbec4e105bcef168e2d77b8b83a0eea504e834b36ee7c80ca5fab989` | 似非DOS for MSX 0.27 の zip |
+| `LICENSE-TablacusDiskRomLite.txt` | `tools/romdisk/LICENSE-TablacusDiskRomLite.txt` | `bbfe1e24d1785b3588592389ca2c5820e9a969e7fc5d096b6e0cf3859cfb59b4` | 下の LICENSE の URL |
+| `LICENSE-dosformsx.txt` | `tools/romdisk/LICENSE-dosformsx.txt` | `a5656d6364c84476a6a95ebc98f4c26801ae56a81419a3f59ab43af1e373c351` | 下の LICENSE の URL |
+
+**取得元:**
+
+- Tablacus DISK ROM Lite: https://github.com/tablacus/TablacusDiskRomLite
+  - 0.7.4.6 のリリースの zip: `https://github.com/tablacus/TablacusDiskRomLite/releases/download/0.7.4.6/TablacusDiskRomLite_0_7_4_6.zip` (SHA-256 `52010f00509a2de7dd09763a430536f73d67b022811836cc713efd8f53a87f3d`)
+  - LICENSE: `https://raw.githubusercontent.com/tablacus/TablacusDiskRomLite/53672d42c434b545649ccef818499d9ee781fbdd/LICENSE`
+- 似非DOS for MSX (dosformsx): https://github.com/tablacus/dosformsx
+  - 0.27 のリリースの zip: `https://github.com/tablacus/dosformsx/releases/download/0.27/dosformsx_027.zip` (SHA-256 `a803dfc203a487b7b12ac6a678e55502771d0d2a2e5fb961097c84b4a18f284d`)
+  - LICENSE: `https://raw.githubusercontent.com/tablacus/dosformsx/b347c89a249d482d50d471260b877e69469a0e26/LICENSE`
+
+**取得日:** 2026-12-11 (上の URL から取り直し、SHA-256 が合うことを確かめた)
+
+**License:** どちらも MIT License (Tablacus DISK ROM Lite は `Copyright (c) 2023 Gaku`、似非DOS for MSX は `Copyright (c) 2022 Gaku`)。許諾の文の全文は、同じフォルダの 2 つの `LICENSE-*.txt`。
+
+**組み込んでの配布:** どちらの README のライセンスの節にも、「有料、無料にかかわらず同人ソフトなどに組み込んで配布してもらっても問題ありません」とある。
+
+**改変:** なし (zip から取り出したまま)。
+
+---
+
 ## LICENSE 別途同梱物
 
 以下の同梱物は LICENSE 全文を別ファイルとして同梱しています。詳細は各 LICENSE ファイルを参照してください。
@@ -140,5 +172,6 @@ zxn の `CONST __NOROM = 1;` で PRINT が使う字の形 (`runtime/libzxn_norom
 | 同梱物 | LICENSE ファイル | 概要 |
 |---|---|---|
 | RunCPM (`tools/runcpm/RunCPM-*` + `tools/runcpm/cpm/EXIT.COM` + `tools/runcpm/cpm/SUBMIT.COM`) | `tools/runcpm/LICENSE` | CP/M 2.2 互換エミュレータ |
+| Tablacus DISK ROM Lite・似非DOS for MSX (`tools/romdisk/`) | `tools/romdisk/LICENSE-TablacusDiskRomLite.txt`・`tools/romdisk/LICENSE-dosformsx.txt` | MSX の ROM ディスク (`--emit romdisk`) の道具。上の「MSX の ROM ディスクの道具」の項 |
 | `assets/ui/` 配下の UI フォント | `assets/ui/LICENSE.font` | UILIB 用ピクセルフォント |
 | z80float 由来の浮動小数 (`runtime/libfloat.asm`、`obsolete/libdef/libfloat.yml`。slang で変えた所も含めてファイルごと Apache 2.0) | `LICENSE-APACHE-2.0.txt` | Apache License 2.0 の全文。境目・著作権の行・変えたことは `LICENSE` の頭と z80float の項、各ファイルの頭 |
