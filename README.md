@@ -194,10 +194,11 @@ VDP_PALETTE(15, 7, 3, 0);            // パレット 15 を R7 G3 B0 に
 | `VDP_BFILL(x1, y1, x2, y2, c)` | 塗った四角 (両端を含む、どちらの順でも) |
 | `VDP_LINE(x1, y1, x2, y2, c)` | 線 (両端を含む) |
 | `VDP_BOX(x1, y1, x2, y2, c)` | 四角の枠 (両端を含む、どちらの順でも)。XOR でも角を 2 回描かない |
+| `VDP_CIRCLE(x, y, r, c)` | 中心 (x, y)・半径 r の円の線。どの点にも 1 回だけ描く (XOR でも消えない)。x・y は −4096〜4095、r は 0〜4095 (外なら描かない)。r = 0 は 1 点 |
 | `VDP_COPY(sx, sy, w, h, dx, dy)` | VRAM の中の四角 (w × h) を (sx, sy) から (dx, dy) へ写す。ページをまたいでも、重なっていてもよい |
 | `VDP_PUT(x, y, w, h, src)` | プログラムのメモリーの絵 src (w × h) を VRAM の (x, y) へ送る。1 行は w ドット分のバイトで、SCREEN 5 は 1 バイトに 2 ドット (上の 4 ビットが左)、SCREEN 8 は 1 バイトに 1 ドット。SCREEN 5 は x・w を偶数に切り捨てる |
 | `VDP_BLOAD(f, name, p)` | BASIC の `BSAVE "name",始め,終わり,S` で作ったファイル (`.SC5`・`.SC8` など) を、ファイルの番号 f で開いてページ p へ読み、閉じる (msx2・msxlsx だけ。下の「画像のファイルを読む」) |
-| `VDP_LOGOP(op)` | この後の `VDP_PSET`・`VDP_BFILL`・`VDP_LINE`・`VDP_BOX`・`VDP_COPY` の論理演算 (`VDP_PUT` は使わない)。0 = そのまま・1 = AND・2 = OR・3 = XOR・4 = NOT。8〜12 は同じ演算で、色 0 の点を描かない (T つき)。始めは 0 |
+| `VDP_LOGOP(op)` | この後の `VDP_PSET`・`VDP_BFILL`・`VDP_LINE`・`VDP_BOX`・`VDP_CIRCLE`・`VDP_COPY` の論理演算 (`VDP_PUT` は使わない)。0 = そのまま・1 = AND・2 = OR・3 = XOR・4 = NOT。8〜12 は同じ演算で、色 0 の点を描かない (T つき)。始めは 0 |
 | `VDP_WAIT()` | 動いている VDP コマンドの終わりを待つ |
 | `VDP_PALETTE(n, r, g, b)` | パレット n (0〜15) を r・g・b (それぞれ 0〜7) にする |
 | `VDP_PALINIT()` | パレットを初めの色に戻す |
@@ -212,13 +213,15 @@ VDP_PALETTE(15, 7, 3, 0);            // パレット 15 を R7 G3 B0 に
 - **範囲の外は切り詰めて描きます** (ZX Spectrum Next の `L2_BFILL` と同じ)。全部が外なら何も描きません。座標は符号付き (−32768〜32767) として読みます。
   - `VDP_PSET` は点が外なら何もせず、`VDP_POINT` は 0 を返します。
   - `VDP_LINE` は、はみ出した線も、画面の中の点は画面の中だけの線と同じ点になります (VDP の LINE と同じ歩み方で線をたどる)。ただし、はみ出した線は 1 点ずつ描くので遅くなります。端が −4096〜4095 の外にあるときは描きません。
+  - `VDP_CIRCLE` は、範囲の中の点だけを描きます。円が全部範囲の外なら何もしません。
   - `VDP_COPY` は、元と先の両方が範囲の中にある所だけを写します。`VDP_PUT` は、先が範囲の中の所だけを送り、はみ出した所のバイトは飛ばします。
+- `VDP_CIRCLE` は中点の円 (縦横の比 1) です。BASIC の `CIRCLE` とは点の並びが違います。SCREEN 5・8 の点は少し横長なので、テレビの上では少し縦に潰れて見えます。1 点ずつ PSET コマンドで描くので、半径 100 で約 560 点です。塗った円・弧・楕円はありません。
 - `VDP_PUT` は 1 バイトずつ VDP の用意を見て送ります。速さは MSX2 で約 12KB/秒 (SCREEN 5 の 1 枚 27KB で約 2 秒)、turbo R で約 20KB/秒です (openMSX で測った値)。送る間も割り込みは止まりません。
 
 **何もしない時:**
 
 - MSX1 では、どの関数も何もしません (`VDP_POINT` は 0)。
-- 描く関数 (`VDP_CLS`・`VDP_PSET`・`VDP_POINT`・`VDP_BFILL`・`VDP_LINE`・`VDP_BOX`・`VDP_COPY`・`VDP_PUT`・`VDP_DISPPAGE`) は、SCREEN 5・8 のときだけ働きます。パレット・スクロールは、どの画面のモードでも効きます。
+- 描く関数 (`VDP_CLS`・`VDP_PSET`・`VDP_POINT`・`VDP_BFILL`・`VDP_LINE`・`VDP_BOX`・`VDP_CIRCLE`・`VDP_COPY`・`VDP_PUT`・`VDP_DISPPAGE`) は、SCREEN 5・8 のときだけ働きます。パレット・スクロールは、どの画面のモードでも効きます。
 
 **気を付けること:**
 

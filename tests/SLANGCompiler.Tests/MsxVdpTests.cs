@@ -16,7 +16,7 @@ public class MsxVdpTests
     {
         "VDPWORK", "VDPBASE", "VDPRESTORE", "VDP_LOGOP", "VDP_WAIT", "VDP_PALETTE", "VDP_PALINIT", "VDP_DISPPAGE",
         "VDP_VSCROLL", "VDP_HSCROLL", "VDP_CLS", "VDP_PSET", "VDP_POINT", "VDP_BFILL",
-        "VDPDRAW2", "VDP_LINE", "VDP_BOX", "VDP_COPY", "VDP_PUT",
+        "VDPDRAW2", "VDP_LINE", "VDP_BOX", "VDP_COPY", "VDP_PUT", "VDP_CIRCLE",
     };
 
     private static readonly Lazy<Dictionary<string, int>> Sym = new(() => Msx2TrampolineTests.Assemble("libmsx_vdp.asm", out Bin, Source));
@@ -29,7 +29,8 @@ public class MsxVdpTests
         + "VDPVER: DB 0\nVDPLOP: DB 0\nVDPIFF: DB 0\nVDPCMDB: DS 15\nVDPYMAX: DW 0\nVDPARG: DS 8\n"
         + "VDPARG2: DS 12\nVDPI0: DW 0\nVDPI1: DW 0\nVDPLIM: DW 0\n"
         + "VDPLNX: DW 0\nVDPLNY: DW 0\nVDPLARG: DB 0\nVDPLX: DW 0\nVDPLY: DW 0\nVDPLE: DW 0\nVDPLN: DW 0\n"
-        + "VDPBOX: DS 8\nVDPPTR: DW 0\nVDPROWS: DW 0\nVDPRB: DW 0\nVDPSTRIDE: DW 0\nVDPXSKIP: DW 0\n";
+        + "VDPBOX: DS 8\nVDPPTR: DW 0\nVDPROWS: DW 0\nVDPRB: DW 0\nVDPSTRIDE: DW 0\nVDPXSKIP: DW 0\n"
+        + "VDPCPX: DW 0\nVDPCPY: DW 0\nVDPCD: DW 0\nVDPCC: DB 0\nVDPCA: DW 0\nVDPCB: DW 0\n";
 
     private const int SubSlot = 0x87;   // EXBRSA (FAF8H) のまね
 
@@ -771,6 +772,81 @@ public class MsxVdpTests
         r.V.TrDelay = 2;
         r.Run("VDP_PUT", iff, 0, 0, 8, 2, 0x2000);
         Assert.Equal(7, r.V.Stream.Count);
+    }
+
+    // --- 円 ---
+
+    /// <summary>中点の円 (縦横の比 1) の点。同じ点は 1 つにまとめる</summary>
+    private static HashSet<(int X, int Y)> CirclePoints(int cx, int cy, int r)
+    {
+        var pts = new HashSet<(int, int)>();
+        if (r == 0) { pts.Add((cx, cy)); return pts; }
+        int px = 0, py = r, d = 1 - r;
+        while (px <= py)
+        {
+            foreach (var (a, b) in new[] { (px, py), (-px, py), (px, -py), (-px, -py), (py, px), (-py, px), (py, -px), (-py, -px) })
+                pts.Add((cx + a, cy + b));
+            px++;
+            if (d < 0) d += 2 * px + 1;
+            else { py--; d += 2 * (px - py) + 1; }
+        }
+        return pts;
+    }
+
+    [SkippableTheory]
+    [InlineData(5, 128, 100, 0)]
+    [InlineData(5, 128, 100, 1)]
+    [InlineData(5, 128, 100, 2)]
+    [InlineData(5, 128, 100, 3)]
+    [InlineData(5, 128, 100, 5)]
+    [InlineData(5, 128, 100, 10)]
+    [InlineData(5, 128, 100, 50)]
+    [InlineData(5, 128, 300, 100)]       // ページ 0 と 1 にまたがる
+    [InlineData(5, 0, 0, 30)]            // 左上の角 (4 分の 1 だけ見える)
+    [InlineData(5, 250, 1020, 20)]       // 右下の端 (SCREEN 5 は 1023 まで)
+    [InlineData(8, 100, 505, 20)]        // SCREEN 8 は 511 まで
+    [InlineData(5, -100, 100, 120)]      // 中心が画面の外
+    public void Circle_PlotsEachPointOnce(int scr, int x, int y, int r)
+    {
+        var v = new Rig(1, scr);
+        v.Run("VDP_LOGOP", true, 3);
+        v.Run("VDP_CIRCLE", true, x, y, r, 0x1F);
+        var ymax = scr == 5 ? 1023 : 511;
+        var expect = CirclePoints(x, y, r).Where(p => p.X is >= 0 and <= 255 && p.Y >= 0 && p.Y <= ymax).ToHashSet();
+        var got = v.V.Commands.Select(c => (Fields(c)["DX"], Fields(c)["DY"])).ToList();
+        Assert.Equal(got.Count, got.Distinct().Count());           // 同じ点を 2 回描かない
+        Assert.True(expect.SetEquals(got), $"点が違う: 余り {string.Join(" ", got.Except(expect).Take(5))} 足りない {string.Join(" ", expect.Except(got).Take(5))}");
+        Assert.All(v.V.Commands, c => { Assert.Equal(0x53, Fields(c)["CMD"]); Assert.Equal(scr == 5 ? 0x0F : 0x1F, Fields(c)["CLR"]); });
+        if (r > 0 && x == 128 && y == 100)
+            foreach (var p in new[] { (x, y + r), (x, y - r), (x + r, y), (x - r, y) }) Assert.Contains(p, got);
+    }
+
+    [SkippableTheory]
+    [InlineData(10, 10, -1)]
+    [InlineData(10, 10, 4096)]
+    [InlineData(4096, 10, 5)]
+    [InlineData(10, -4097, 5)]
+    [InlineData(-50, 100, 40)]           // 全部が左の外
+    [InlineData(400, 100, 100)]          // 全部が右の外
+    [InlineData(100, -60, 50)]           // 全部が上の外
+    [InlineData(100, 1100, 50)]          // 全部が下の外
+    public void Circle_NothingToDraw(int x, int y, int r)
+    {
+        var v = new Rig(1, 5);
+        v.Run("VDP_CIRCLE", true, x, y, r, 1);
+        Assert.Equal(0, v.V.PortBytes);
+    }
+
+    [SkippableTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Circle_KeepsTheInterruptState_AndNeverStopsThemForLong(bool iff)
+    {
+        var v = new Rig(1, 5);
+        v.Cpu.LongestDi = 0;
+        v.Run("VDP_CIRCLE", iff, 128, 100, 90, 1);
+        v.Run("VDP_CIRCLE", iff, 4095, 100, 4000, 1);     // ほとんどが外の大きい円
+        if (iff) Assert.True(v.Cpu.LongestDi < 400, $"割り込みを止めたまま {v.Cpu.LongestDi} 命令");
     }
 
     // --- 待ちと割り込み ---

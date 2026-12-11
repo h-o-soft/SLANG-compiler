@@ -1449,3 +1449,178 @@ ADD HL,BC
 DEC A
 JR NZ,.mul1
 RET
+
+
+; @name VDP_CIRCLE
+; @resident shared
+; @param_count 4
+; @calls VDPDRAW2,VDP_PSET
+; @works VDPCPX:2,VDPCPY:2,VDPCD:2,VDPCC:1,VDPCA:2,VDPCB:2
+; VDP_CIRCLE(x, y, r, c): 中心 (x, y)・半径 r の円の線 (中点の円、縦横の比 1。VDP_LOGOP の論理演算)。どの点にも
+; 1 回だけ描く (XOR でも消えない)。範囲の外の点は描かない。x・y が −4096〜4095 の外、r が 0〜4095 の外なら描かない。
+; r = 0 は中心の 1 点。スタックは近い順に (戻り先), c, r, y, x
+CALL VDPREADY
+RET C
+LD B,4
+CALL VDPGETARGS         ; x +0, y +2, r +4, c +6
+LD A,(VDPARG2+6)
+LD C,A
+CALL VDPCOLOR
+LD A,C
+LD (VDPCC),A
+LD A,(VDPARG2+1)        ; x: −4096〜4095
+ADD A,$10
+AND $E0
+RET NZ
+LD A,(VDPARG2+3)        ; y: −4096〜4095
+ADD A,$10
+AND $E0
+RET NZ
+LD A,(VDPARG2+5)        ; r: 0〜4095
+AND $F0
+RET NZ
+LD HL,(VDPARG2)         ; 外接する四角が全部外なら描かない: x + r < 0
+LD DE,(VDPARG2+4)
+ADD HL,DE
+BIT 7,H
+RET NZ
+LD HL,(VDPARG2)         ; x − r > 255
+OR A
+SBC HL,DE
+LD BC,256
+OR A
+SBC HL,BC
+BIT 7,H
+RET Z
+LD HL,(VDPARG2+2)       ; y + r < 0
+ADD HL,DE
+BIT 7,H
+RET NZ
+LD HL,(VDPARG2+2)       ; y − r > VDPYMAX
+OR A
+SBC HL,DE
+LD BC,(VDPYMAX)
+INC BC
+OR A
+SBC HL,BC
+BIT 7,H
+RET Z
+CALL VDPENTER
+LD HL,0
+LD (VDPCPX),HL
+LD HL,(VDPARG2+4)
+LD (VDPCPY),HL
+LD A,H
+OR L
+JR NZ,.start
+LD DE,0                 ; r = 0: 中心の 1 点
+CALL .pt
+JP VDPLEAVE
+.start
+EX DE,HL
+LD HL,1
+OR A
+SBC HL,DE
+LD (VDPCD),HL           ; d = 1 − r
+.loop
+CALL VDPOPEN            ; 1 歩ごとに割り込みを通す
+LD HL,(VDPCPY)          ; px ≤ py の間
+LD DE,(VDPCPX)
+OR A
+SBC HL,DE
+JP C,VDPLEAVE
+CALL .plot
+LD HL,(VDPCPX)          ; px を 1 進める
+INC HL
+LD (VDPCPX),HL
+LD HL,(VDPCD)
+BIT 7,H
+JR Z,.dge
+LD DE,(VDPCPX)          ; d < 0: d += 2px + 1
+ADD HL,DE
+ADD HL,DE
+INC HL
+LD (VDPCD),HL
+JR .loop
+.dge
+LD DE,(VDPCPY)          ; d ≥ 0: py を 1 減らし、d += 2(px − py) + 1
+DEC DE
+LD (VDPCPY),DE
+PUSH HL
+LD HL,(VDPCPX)
+OR A
+SBC HL,DE
+ADD HL,HL
+INC HL
+POP DE
+ADD HL,DE
+LD (VDPCD),HL
+JR .loop
+; この歩みの点を、同じ点を 2 回描かずに描く。px = 0: (0, ±py)・(±py, 0)、px = py: (±px, ±py)、ほか 8 点
+.plot
+LD HL,(VDPCPX)
+LD A,H
+OR L
+JR NZ,.notaxis
+LD DE,(VDPCPY)
+CALL .pt                ; (0, py)
+CALL .negd
+CALL .pt                ; (0, −py)
+LD HL,(VDPCPY)
+LD DE,0
+CALL .pt                ; (py, 0)
+CALL .negh
+JP .pt                  ; (−py, 0)
+.notaxis
+LD DE,(VDPCPY)
+CALL .quad              ; (±px, ±py)
+LD HL,(VDPCPX)
+LD DE,(VDPCPY)
+OR A
+SBC HL,DE
+RET Z                   ; px = py なら 4 点だけ
+LD HL,(VDPCPY)
+LD DE,(VDPCPX)
+; (±HL, ±DE) の 4 点 (HL・DE はどちらも 0 でない)
+.quad
+LD (VDPCA),HL
+LD (VDPCB),DE
+CALL .pt                ; ( a,  b)
+CALL .negh
+CALL .pt                ; (−a,  b)
+CALL .negd
+CALL .pt                ; (−a, −b)
+LD HL,(VDPCA)
+JP .pt                  ; ( a, −b)
+; 中心 + (HL, DE) の点が範囲の中なら描く。HL・DE は変えない
+.pt
+PUSH HL
+PUSH DE
+LD BC,(VDPARG2)
+ADD HL,BC
+EX DE,HL
+LD BC,(VDPARG2+2)
+ADD HL,BC
+EX DE,HL                ; HL = x + dx、DE = y + dy
+CALL VDPINXY
+JR C,.ptx
+LD A,(VDPCC)
+LD C,A
+CALL VDPPSET
+.ptx
+POP DE
+POP HL
+RET
+.negh
+PUSH DE
+EX DE,HL
+LD HL,0
+OR A
+SBC HL,DE
+POP DE
+RET
+.negd
+EX DE,HL
+CALL .negh
+EX DE,HL
+RET
