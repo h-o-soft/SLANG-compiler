@@ -121,8 +121,8 @@ env に `lowram: true` がある環境（現在は zxn のみ）では、大域�
   動作を確認したのは NextZXOS 2.10 で起動した場合（CSpect）。
 - 次の制限がある（コンパイラは検査しない）。
   - **ファイルの関数に渡す読み書きのバッファと、ファイル名の文字列は、4000H 以上のアドレスに置く**。0000H〜3FFFH を渡すと、呼び出し中はそこが ROM になっているので、エラーにならずにデータが届かない。
-  - 0000H〜3FFFH のメモリの割り当てを変えない。具体的には、MMU0・1 の切り替え（`ZXN_SET_BANK_8K(0 か 1, …)` など）、`ZXN_BANK_SET_ESX`、`ZXN_ULA_SET_SHADOW`、
-    7FFDH・DFFDH・1FFDH・EFF7H への書き込み、Layer 2 の読み書きのウィンドウを 0000H〜3FFFH に開くこと、のどれもしない。Next は 7FFDH などへの書き込みで MMU0・1 を ROM に戻すためである。
+  - 0000H〜3FFFH のメモリの割り当てを変えない。具体的には、次のどれもしない。MMU0・1 の切り替え（`ZXN_SET_BANK_8K(0 か 1, …)` など）、`ZXN_BANK_SET_ESX`、
+    `ZXN_ULA_SET_SHADOW`、7FFDH・DFFDH・1FFDH・EFF7H への書き込み、Layer 2 の読み書きのウィンドウを 0000H〜3FFFH に開くこと。Next は 7FFDH などへの書き込みで MMU0・1 を ROM に戻すためである。
   - `ZXN_SETIM2` で独自の IM 2 にする場合は、割り込みのテーブルと割り込み処理を 4000H 以上に置き、割り込み処理の中で 0000H〜3FFFH を読み書きせず、ファイルの関数を呼ばない。
     ファイルの関数の呼び出し中は 0000H〜3FFFH が ROM になっていることと、`RST $08` を中継するラッパーが、関数の番号と呼び出し前の MMU0・1 の値の退避場所を 1 つしか持たないことが理由である。
     また、割り込み処理の中で、ポート 243BH・253BH を使って NextReg を選択して読み書きしない（`ZXN_READ_REG`・`ZXN_WRITE_REG`・`ZXN_SET_BANK_8K`・`GETKEY` などを呼ばない）。
@@ -195,7 +195,8 @@ FLOAT の値（FLOAT のリテラル・定数・変数・配列の要素、FLOAT
 
 小数部の無い FLOAT のリテラルを含む定数の四則演算（`5.0 / 2.0` など）は、FLOAT の値が必要な場所（FLOAT の変数への代入の値・FLOAT の引数・`FL$` の引数・
 FLOAT の局所変数の初期値・FLOAT の関数の戻り値）では、正しい値で畳み込む（2.5）。f24 で正確に表せない値（`1.0 / 3.0`）と、小数部のあるリテラルを含む式（`1.5 + 2.5`）は
-実行時に計算する。それ以外の場所（条件・添字・整数の代入先・CONST）では、整数として畳み込む（`5.0 / 2.0` は 2）。
+実行時に計算する。FLOAT でない代入先への代入の値では、FLOAT として計算した値が f24 で正確に求まり、小数部が無く 16 ビットで表せるときはその値を使い（`6.0 / 4.0 * 2.0` は 3）、
+そうでないときは整数として畳み込む（`5.0 / 2.0` は 2）。それ以外の場所（条件・添字・CONST）では、整数として畳み込む。
 式はすべて16ビット長で演算を行う。
 
 ---
@@ -1211,15 +1212,15 @@ slangbuild <input.SL> [options]
   `{baseDir}/tools/` → 同梱の `{baseDir}/../tools/` → install dir → `PATH` →
   リポジトリのルートの `tools/`
 - **HuDisk**（`--emit disk` の `tool: hudisk`）: `--hudisk` → `HUDISK_PATH` 環境変数
-  → 同梱の `{baseDir}/tools/HuDisk.exe` → 同梱の `{baseDir}/../tools/HuDisk.exe` → install dir → `PATH` → リポジトリのルート。
+  → 同梱の `{baseDir}/tools/HuDisk.exe` → 同梱の `{baseDir}/../tools/HuDisk.exe` → install dir → `PATH` → リポジトリのルートの `tools/`。
   Windows では `.exe` を直接実行し、**Linux/macOS では mono で起動する**。setupenv が
   取得する `HuDisk.exe` は ho-ogino/HuDisk の fork の .NET アセンブリのためである
 - **udostool**（`--emit disk` の `tool: udostool`）: `--udostool` → `UDOSTOOL_PATH`
   環境変数 → 同梱の `{baseDir}/tools/udostool.exe` → 同梱の `{baseDir}/../tools/udostool.exe` → install dir → `PATH` → リポジトリの
-  ルート。Windows では `.exe` を直接実行し、**Linux/macOS では mono で起動する**。
+  ルートの `tools/`。Windows では `.exe` を直接実行し、**Linux/macOS では mono で起動する**。
   udostool は Bookworm's Library が公開している汎用ディスクルーチンの .NET アセンブリで、リポジトリに
   同梱しているので setupenv で取得する必要はない
-- **mzd88**（`--emit disk` の `tool: mzd88`）: `--mzd88` → `MZD88_PATH` 環境変数の後、まず `mzd88(.exe)` という名前で、同梱の `{baseDir}/tools/` → 同梱の `{baseDir}/../tools/` → install dir → `PATH` → リポジトリのルートの順に探す。見つからなければ、RID の付いた名前（`mzd88-<rid>`）で同じ順に探す
+- **mzd88**（`--emit disk` の `tool: mzd88`）: `--mzd88` → `MZD88_PATH` 環境変数の後、まず `mzd88(.exe)` という名前で、同梱の `{baseDir}/tools/` → 同梱の `{baseDir}/../tools/` → install dir → `PATH` → リポジトリのルートの `tools/` の順に探す。見つからなければ、RID の付いた名前（`mzd88-<rid>`）で同じ順に探す
 
 配布用のスクリプト（`Makefile.dist` / `publish.sh`）では、`PATH` を優先すると結果が環境に左右されるので、
 `--slangc` / `--asm` / `--ndc` / `--hudisk` / `--udostool` を明示的に指定している。
