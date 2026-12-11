@@ -37,6 +37,8 @@ public class MsxVdpBloadTests
         public byte[]? File;
         public int Pos;
         public int FailReadAt = -1;   // この回の FREAD で FFFFH を返す
+        public bool FailClose;        // FCLOSE が閉じられない (本物と同じく、開いたままで 0 でない値を返す)
+        public bool IsOpen;
         private int _reads;
         private int? _latch;
         private int _addr;
@@ -80,6 +82,7 @@ public class MsxVdpBloadTests
                         for (var a = c.DE; Mem[a] != 0; a++) sb.Append((char)Mem[a]);
                         Calls.Add($"open {c.HL} {sb} {c.BC}");
                         c.HL = File != null && sb.ToString() == "PIC.SC5" ? 0 : 255;
+                        IsOpen = c.HL == 0;
                         Pos = 0;
                         c.Iff = true;   // M2BDOS は EI して戻る
                         return true;
@@ -95,7 +98,15 @@ public class MsxVdpBloadTests
                         c.HL = n;
                         return true;
                     }
-                    if (to == S["FCLOSE"]) { Calls.Add($"close {c.HL}"); c.Iff = true; return true; }
+                    if (to == S["FCLOSE"])
+                    {
+                        Calls.Add($"close {c.HL}");
+                        c.Iff = true;
+                        if (FailClose) { c.HL = 255; return true; }
+                        IsOpen = false;
+                        c.HL = 0;
+                        return true;
+                    }
                     return false;
                 },
                 SP = 0xF000,
@@ -206,6 +217,22 @@ public class MsxVdpBloadTests
         Assert.Equal(expect, r.Run(0, 0));
         if (expect == 1) Assert.DoesNotContain(r.Calls, c => c.StartsWith("close"));
         else Assert.Equal("close 0", r.Calls[^1]);
+    }
+
+    /// <summary>閉じられなければ、読めたかどうかを問わず 5 (f は開いたまま。FCLOSE(f) で閉じ直せる)。閉じられれば開いていない</summary>
+    [SkippableTheory]
+    [InlineData(false, false, 0)]
+    [InlineData(true, false, 5)]
+    [InlineData(true, true, 5)]     // 途中で読めなくても、閉じられないことを先に知らせる
+    public void CloseFailure_Returns5_AndLeavesTheFileOpen(bool failClose, bool failRead, int expect)
+    {
+        var r = new Rig(1, 5);
+        r.File = Bsave(0, 0x3FF, Pattern(0x400, 3));
+        r.FailClose = failClose;
+        if (failRead) r.FailReadAt = 2;
+        Assert.Equal(expect, r.Run(0, 0));
+        Assert.Equal(failClose, r.IsOpen);
+        Assert.Equal("close 0", r.Calls[^1]);
     }
 
     [SkippableTheory]
