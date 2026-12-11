@@ -498,6 +498,13 @@ internal sealed class MiniZ80
                         Cy = r > 0xFFFF; HL = r;
                         break;
                     }
+                case "add" when args.Length == 2 && args[0] is "ix" or "iy" && args[1] is "bc" or "de" or "sp":
+                    {
+                        var r = (args[0] == "ix" ? IX : IY) + Get16(args[1]);
+                        Cy = r > 0xFFFF;
+                        Set16(args[0], r & 0xFFFF);
+                        break;
+                    }
                 case "sbc" when args.Length == 2 && args[0] == "hl" && IsReg16(args[1]):
                     {
                         var v = Get16(args[1]);
