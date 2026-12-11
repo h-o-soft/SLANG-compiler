@@ -108,7 +108,7 @@ OS (LSX-Dodgers / S-OS) を使わずに、X1 のハードウェアを直接操�
 - テキスト VRAM への直接の書き込みと、サブ CPU (`$1900`) へのポーリングによるキー入力
 - CRTC の初期化と、WIDTH / LOCATE / SCREEN / HOME / CLEAR、スクロール
 - グラフィック (GRDISP / GRCLS)
-- PSG (CTC による IM2 割り込みと、RAM の高位アドレスに置いた中継ルーチンを使います)
+- PSG (CTC による IM2 割り込みと、RAM の高位アドレスに置いた ISR トランポリンを使います)
 
 ファイルの入出力はありません。使うとリンクエラーになります。ファイルが必要な場合は、`lsx` か `sosx1` 環境を使ってください。
 
@@ -116,9 +116,9 @@ OS (LSX-Dodgers / S-OS) を使わずに、X1 のハードウェアを直接操�
 
 ## x1native_slfs ( x1native + SLANG File System )
 
-`x1native` 環境をベースに、ゲームのデータを 2D の D88 ディスクイメージに格納する独自のファイルシステム **SLANG File System (SLFS)** を使う環境です。SLANG のプログラムからは、`FS_READ_BY_ID` / `FS_SAVE_R` / `FS_SAVE_W` で、データの読み込みとセーブ領域の読み書きを行います。
+`x1native` 環境をベースに、ゲームのアセットを 2D の D88 ディスクイメージに格納する独自のファイルシステム **SLANG File System (SLFS)** を使う環境です。SLANG のプログラムからは、`FS_READ_BY_ID` / `FS_SAVE_R` / `FS_SAVE_W` で、アセットの読み込みとセーブ領域の読み書きを行います。
 
-ホスト側のツール `slfs-pack` を同梱しています。データを D88 に格納するほか、`list` / `info` / `extract` / `extract-main` / `extract-save` のサブコマンドがあります。詳細は [docs/SLFS.md](docs/SLFS.md) を参照してください。
+ホスト側のツール `slfs-pack` を同梱しています。アセットを D88 に格納するほか、`list` / `info` / `extract` / `extract-main` / `extract-save` のサブコマンドがあります。詳細は [docs/SLFS.md](docs/SLFS.md) を参照してください。
 
 ## x1native_hufs ( x1native + Hu-BASIC と同じ形のディスク )
 
