@@ -481,6 +481,12 @@ internal sealed class MiniZ80
                         Cy = (v & 1) != 0; v >>= 1; Set8(args[0], v); Szp(v);
                         break;
                     }
+                case "rlc" when args.Length == 1 && IsReg8(args[0]):
+                    {
+                        var v = Get8(args[0]);
+                        Cy = (v & 0x80) != 0; v = ((v << 1) | (v >> 7)) & 0xFF; Set8(args[0], v); Szp(v);
+                        break;
+                    }
                 case "rr" when args.Length == 1 && IsReg8(args[0]):
                     {
                         var v = Get8(args[0]);

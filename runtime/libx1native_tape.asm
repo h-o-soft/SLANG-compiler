@@ -80,10 +80,10 @@ LD D, (HL)               ; DE = data size
 POP HL                   ; HL = load_addr (= 引数復元)
 PUSH HL                  ; stack 整合 (= 後の POP DE で discard)
 LD BC, $1A01
+PUSH DE                  ; data size 保存 (= .clf_entry は DE を 0 まで数え下げて返す)
 CALL .clf_entry          ; CMT data file load (= local routine)
+POP HL                   ; HL = data size (= 成功時戻り値、 POP は flags を変えない)
 JR C, .mtr_fail
-
-EX DE, HL                ; HL = data size (= 成功時戻り値)
 JR .mtr_done
 
 .mtr_fail:
