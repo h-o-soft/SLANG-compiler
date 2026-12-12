@@ -4,7 +4,8 @@ namespace SLANGCompiler.Tests;
 
 /// <summary>
 /// runtime/libx1native_tape.asm の MTREAD・MTREADJP (x1native)。テープのビット列を 8255 のポート ($1A01) の読み値として流し、
-/// 情報ブロックのデータのサイズだけ load_addr に読み込んで、成功したときは読んだサイズ、失敗したときは $FFFF を返すことを確かめる
+/// 情報ブロックのデータのサイズだけ load_addr に読み込むことを確かめる。成功したとき、MTREAD は読んだサイズを返し、MTREADJP は jp_addr に
+/// ジャンプする。失敗したときは、どちらも $FFFF を返す
 /// </summary>
 public class X1MtreadTests
 {
@@ -29,7 +30,7 @@ public class X1MtreadTests
         for (var i = 0; i < count; i++) Bit(q, one);
     }
 
-    /// <summary>1 バイト (スタートビットの 1 と、上の桁からの 8 ビット)</summary>
+    /// <summary>1 バイト (スタートビットの 1 と、MSB から順に並ぶ 8 ビットのデータ)</summary>
     private static void Byte(Queue<int> q, int v)
     {
         Bit(q, true);
@@ -112,7 +113,7 @@ public class X1MtreadTests
     [Theory]
     [InlineData(1)]
     [InlineData(36)]
-    [InlineData(300)]      // 256 バイトを越える (サイズの上の桁)
+    [InlineData(300)]      // 256 バイトを越える (サイズの上位バイトが 0 でない)
     public void Mtread_ReturnsDataSize(int size)
     {
         var data = Data(size);
