@@ -1766,4 +1766,23 @@ MYSUB() BEGIN END;
         Assert.True(File.Exists(outBase + ".d88"),
             $"default disk image not at {outBase}.d88");
     }
+
+    // slash用：通常のslangbuildから実サンプルを組み、既定拡張子・INCLUDE探索・フッター検査を通す。
+    [SkippableFact]
+    public void Mz25SlashSampleBuildsToObjWithExplicitAbi()
+    {
+        Skip.IfNot(File.Exists(_ailz80AsmPath), "AILZ80ASM is required");
+        var sample = Path.Combine(_projectRoot, "examples", "mz25slash", "hello.sl");
+        var outputBase = Path.Combine(_tempDir, "slash-hello");
+        var (code, stdout, stderr) = RunSlangbuild(sample, "-E", "mz25slash6", "-o", outputBase);
+        Assert.True(code == 0, $"slangbuild failed:\n{stdout}\n{stderr}");
+        Assert.True(File.Exists(outputBase + ".obj"), stdout + stderr);
+        Assert.False(File.Exists(outputBase + ".bin"));
+        var bytes = File.ReadAllBytes(outputBase + ".obj");
+        Assert.Null(SLANGCompiler.Build.SlashExecutable.Validate(bytes, 6));
+        Assert.Equal("slashCMD", System.Text.Encoding.ASCII.GetString(bytes, bytes.Length - 16, 8));
+        Assert.Equal(6, bytes[^8]);
+        Assert.Equal(2, bytes[^7]);
+    }
+
 }

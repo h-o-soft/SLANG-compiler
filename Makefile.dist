@@ -420,6 +420,6 @@ help:
 	@echo "  PREFIX=path        - Installation prefix (default: ~/.local on Unix,"
 	@echo '                       %USERPROFILE%\.local\bin on Windows)'
 	@echo "  TARGET=path        - Sample source file (without extension)"
-	@echo "  ENV=env            - Target environment (lsx/x1/sos/sosx1/sosmz2500/mz25iocs/pc88mk2sr/pc80mk2/pc80mk2x/pc80mk2xsd/vgs0/zxn/zxs/msx2/msxrom/cpm)"
+	@echo "  ENV=env            - Target environment (lsx/x1/sos/sosx1/sosmz2500/mz25iocs/mz25slash/mz25slash6/mz25slash7/pc88mk2sr/pc80mk2/pc80mk2x/pc80mk2xsd/vgs0/zxn/zxs/msx2/msxrom/cpm)"
 	@echo ""
 	@echo "Detected OS: $(DETECTED_OS)"

@@ -77,8 +77,13 @@ WORKの既定値はE000Hです。必要に応じて明示変更でき、コー�
 ABIの末尾識別情報はコンパイラがASMへ出力し、アセンブラが直接実行ファイルを生成します。
 アプリのビルドにPython・Rubyによる前処理や、完成バイナリへの末尾追加は不要です。
 
-ローカル構築版は`tools/setup-mz2500-env.sh`をsourceで読み込むか、
-`SLANG_HOME`にinstallディレクトリを設定し、その`bin`へPATHを通します。
+配布ZIPの展開先を`SLANG_HOME`に設定し、その`bin`へPATHを通します。
+
+```sh
+export SLANG_HOME="/path/to/SLANG"
+export PATH="$SLANG_HOME/bin:$PATH"
+```
+
 必要に応じて通常の`-I`・`-L`指定も使えます。
 
 OBJを転送するときは、元の正確なファイル長とMZのOBJ属性を保ってください。

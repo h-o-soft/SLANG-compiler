@@ -30,7 +30,7 @@ slangbuild --emit disk -E x1native_slfs examples/X1NATIVE_SLFS/SLFSDEMO.SL -o SL
 slangbuild -E c64 -I include examples/c64/SPRITE.SL -o SPRITE
 
 # Z80 + MZ-2500 slash
-slangbuild -E mz25slash6 hello.sl -o hello
+slangbuild -E mz25slash6 examples/mz25slash/hello.sl -o hello
 
 ```
 

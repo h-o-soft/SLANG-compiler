@@ -30,7 +30,7 @@
   "integration_changes": [
     "SLASH.LIB adds normal source startup; MAIN is not renamed.",
     "SLASH_STDIO.LIB delegates optional FILE identity to SLASH_STDIO_ID.INC; no generated-ASM rewrite.",
-    "SLASH_LICENSE.txt preserves the current slash-mz2500 contributors MIT notice.",
+    "The SDK MIT notice is attributed to issaUt, the slash project developer; original source provenance is retained.",
     "SDK files are installed under include/slash; SLASH_ filename prefixes are omitted, public symbols retain their names.",
     "The startup include is slash/APP.LIB; SLASH_ENTRY and all public symbol names are unchanged."
   ],

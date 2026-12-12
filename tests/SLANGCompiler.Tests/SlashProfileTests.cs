@@ -124,7 +124,7 @@ public class SlashProfileTests
         var path = Path.GetTempFileName();
         try
         {
-            File.WriteAllText(path, $"default_org: '$6000'\ndefault_work: '$E000'\nslash_abi: {abi}\nentry_function: SLASH_ENTRY\n");
+            File.WriteAllText(path, $"default_org: '$6000'\ndefault_work: '$E000'\nslash_abi: {abi}\nslash_entry_function: SLASH_ENTRY\n");
             var env = EnvironmentLoader.Load(path);
             Assert.Equal(abi, env.SlashAbi);
             Assert.Equal("SLASH_ENTRY", env.SlashEntryFunction);
@@ -172,5 +172,22 @@ public void NativeApplicationFooterValidation(string change, bool valid)
     Assert.Equal(valid, SlashExecutable.Validate(bytes, 1, 0) == null);
     Assert.NotNull(SlashExecutable.Validate(bytes, 6));
 }
+
+    // slash用：専用設定も旧汎用名も、ABIを指定していない環境の入口を変えない。
+    [Theory]
+    [InlineData("entry_function")]
+    [InlineData("slash_entry_function")]
+    public void NonSlashEnvironmentKeepsMainEntry(string key)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, $"default_org: '$8000'\n{key}: OTHER_ENTRY\n");
+            var env = EnvironmentLoader.Load(path);
+            Assert.Null(env.SlashAbi);
+            Assert.Equal("MAIN", env.SlashEntryFunction);
+        }
+        finally { File.Delete(path); }
+    }
 
 }

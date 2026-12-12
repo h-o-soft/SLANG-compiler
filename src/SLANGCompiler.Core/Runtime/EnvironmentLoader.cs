@@ -44,7 +44,9 @@ public class EnvironmentLoader
         config.SlashFlags = raw.SlashFlags ?? 2;
         if (config.SlashFlags is not (0 or 2))
             throw new InvalidDataException("slash flags must be 0 (native) or 2 (stdout).");
-        config.SlashEntryFunction = raw.SlashEntryFunction ?? "MAIN";
+
+        // slash用：専用の入口設定はABIを明示した環境だけに適用する。
+        config.SlashEntryFunction = config.SlashAbi.HasValue ? raw.SlashEntryFunction ?? "MAIN" : "MAIN";
 
         // slash用：ABI番号とロード先・WORK先の組み合わせを検査する。
         if (config.SlashAbi == 1)
@@ -558,7 +560,7 @@ public class EnvironmentLoader
         // slash用：省略可能な設定項目。未指定の場合は既存環境の既定値を維持する。
         public int? SlashAbi { get; set; }
         public int? SlashFlags { get; set; }
-        [YamlMember(Alias = "entry_function")]
+        [YamlMember(Alias = "slash_entry_function")]
         public string? SlashEntryFunction { get; set; }
 
         [YamlMember(Alias = "env_type")]
