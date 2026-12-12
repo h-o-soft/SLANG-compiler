@@ -1,0 +1,3 @@
+// slash用：共通PCGラッパーへslashの保護入口を組み合わせる。
+#include "slash/IOCS_CALL.LIB"
+#include "mz25iocs/PCG.LIB"

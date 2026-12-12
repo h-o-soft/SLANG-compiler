@@ -268,6 +268,16 @@ public class Driver
         var asmOutputFlag = (envConfig.OutputFormat == "cmt") ? "-cmt" : "-bin";
         var asmExtraArgs = BuildAsmExtras(envConfig.OutputFormat, envConfig.Defines);
 
+        // slash用： OBJ拡張子とSDKのASM参照先を設定する。上の既存の出力選択処理は維持する。
+        if (envConfig.SlashAbi.HasValue)
+        {
+            binExt = ".obj";
+            var includes = pathResolver.GetIncludePaths(Path.GetDirectoryName(Path.GetFullPath(_opts.InputPath))!)
+                .Where(Directory.Exists).Select(Path.GetFullPath).Distinct().ToArray();
+            asmExtraArgs = (asmExtraArgs ?? Array.Empty<string>())
+                .Concat(new[] { "-ips" }).Concat(includes).ToArray();
+        }
+
         // overlay 用は env.OverlayOutputFormat (= 未指定なら main に追従)
         // で別計算。pc80mk2xsd では main = cmt + overlay = bin (= raw binary、
         // SD で SD_RREAD 用、CMT header / gap 不要) のような env-specific
@@ -401,6 +411,17 @@ public class Driver
                 if (rc != 0) return rc;
             }
 
+            // slash用： 生成済みのABI識別情報と容量上限を検査する。実行ファイル自体は変更しない。
+            if (envConfig.SlashAbi is int slashAbi)
+            {
+                var error = SlashExecutable.Validate(File.ReadAllBytes(mainBin), slashAbi, envConfig.SlashFlags);
+                if (error != null)
+                {
+                    Console.Error.WriteLine(error);
+                    File.Delete(mainBin);
+                    return 1;
+                }
+            }
             // === Step 3.4: 置き場の検査 (env.AreaStart / AreaEnd 指定時) ===
             if (envConfig.AreaStart.HasValue && envConfig.AreaEnd.HasValue)
             {

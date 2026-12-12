@@ -1,0 +1,14 @@
+// slash用：コマンドの引数と標準出力を初期化し、MAIN終了後に後処理を行う。
+
+#include "slash/ARGS.LIB"
+#include "slash/IOCS_TRY.LIB"
+#include "slash/STDIO.LIB"
+
+// slash用：引数・標準出力の準備に成功した場合だけMAINを呼び、終了状態を返す。
+SLASH_ENTRY()
+VAR WORD STATUS;
+{
+ IF (STD_START()==0) { STD_CLOSE(); RETURN 1; }
+ STATUS=MAIN();
+ RETURN STD_FINISH(STATUS);
+}

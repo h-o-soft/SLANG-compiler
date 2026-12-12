@@ -1,0 +1,36 @@
+// slash用：APP.LIBが設置する固定部とIOCS_TRYでエラー・MMUを保護する。
+// 前景の直列呼出し専用。コードを6000H～7FFFHへ置く。
+VAR WORD SLI_SERVICE;
+
+IOCS_ENV_CALL(FN, AA, BB, DD, HH)
+{
+    SLI_SERVICE=FN;
+    ^A=AA; ^BC=BB; ^DE=DD; ^HL=HH;
+    #ASM
+    LD HL,(_HL)
+    LD (SLI_PARAMETER),HL
+    LD A,(_V_SLI_SERVICE)
+    LD (SLI_OPCODE),A
+    LD HL,SLI_OPERATION
+    LD (_HL),HL
+    ; グラフィックIOCSが上位窓を切り替える間は、低位の一時スタックを使う。
+    LD (SLI_SAVED_SP),SP
+    LD SP,01FF0H
+    CALL IOCS_TRY
+    LD SP,(SLI_SAVED_SP)
+    JP SLI_END
+SLI_OPERATION:
+    LD A,(_A)
+    LD BC,(_BC)
+    LD DE,(_DE)
+    LD HL,(SLI_PARAMETER)
+    OR A
+    RST 18H
+SLI_OPCODE: DB 0
+    RET
+SLI_PARAMETER: DW 0
+SLI_SAVED_SP: DW 0
+SLI_END:
+    #END
+    RETURN ^HL;
+}

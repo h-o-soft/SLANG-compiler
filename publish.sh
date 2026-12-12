@@ -34,6 +34,20 @@ createRelease() {
     fi
   done
 
+  # slash用：移動したIOCS例と、大文字のソース・曲素材も配布物へ収録する。
+  for sub in mz25iocs mz25slash; do
+    if [ -d "../../examples/$sub" ]; then
+      mkdir -p "examples/$sub"
+      for file in ../../examples/$sub/*.SL ../../examples/$sub/*.sl \
+                  ../../examples/$sub/*.ZMS ../../examples/$sub/*.MSQ \
+                  ../../examples/$sub/README.md; do
+        if [ -f "$file" ]; then
+          cp "$file" "examples/$sub/"
+        fi
+      done
+    fi
+  done
+
   # examples/X1NATIVE_SLFS: SLFS demo の SL + asset (= 任意 binary、 *.TXT /
   # *.BIN 等)。 SLANG runtime 同梱の slfs-pack が pack するための材料。
   # asset は whitelist 拡張子に当てはまらないため assets/ subdir を丸ごと拾う
