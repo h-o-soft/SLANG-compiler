@@ -123,6 +123,12 @@ else ifeq ($(ENV), mz25iocs)
   DISK_IMAGE = $(dir $(TARGET))M25PROG.d88
   BIN_EXT = .obj
   BIN_EXT_ENV = .obj
+
+# slash用： 生成したOBJはシェル側へコピーする。このターゲットではエミュレータを起動しない。
+else ifneq ($(filter $(ENV),mz25slash mz25slash6 mz25slash7),)
+  EMU = @echo "Copy the OBJ command to SLASH" \#
+  BIN_EXT = .obj
+  BIN_EXT_ENV = .obj
 else ifeq ($(ENV), pc88mk2sr)
   EMU = @echo "Set EMU variable for your emulator" \#
   DISK_IMAGE = images/PC88MK2SR.d88

@@ -1,0 +1,108 @@
+{
+  "SLASH_ARGS.LIB": {
+    "source": "src/shared/slash/SLASH_ARGS.LIB",
+    "sha256": "568a487f49a36555216cb4b6d024779e578e3ec4843e903dc59e670881eb34a4"
+  },
+  "IOCS_TRY.LIB": {
+    "source": "src/slash/bootstrap/system4000/IOCS_TRY.LIB",
+    "sha256": "2c197606518765b9fbb8c7b89bb1d909c0f0048cdff94cc0f3cedafdfc7cee6d"
+  },
+  "SLASH_STDIO.LIB": {
+    "source": "src/shared/slash/SLASH_STDIO.LIB",
+    "sha256": "6a08d7bebf8212979c74baa01fc3d7e90961e2d59dbfb22e23fc67f6bd6c653b"
+  },
+  "SLASH_ERROR_REPORT.LIB": {
+    "source": "src/shared/slash/SLASH_ERROR_REPORT.LIB",
+    "sha256": "f5a938bedc1208d3c62d613a372c4225d15df1b5a90402c6479abf7a034623e5"
+  },
+  "SLASH_ERROR_DISPLAY.LIB": {
+    "source": "src/shared/slash/SLASH_ERROR_DISPLAY.LIB",
+    "sha256": "d5668a9d3a979f7c4d6820dd1d4a0030112733f8d3db692333e0eb81ad766179"
+  },
+  "SLASH_DRIVER_CALLS.INC": {
+    "source": "src/sdk/native/SLASH_DRIVER_CALLS.INC",
+    "sha256": "719f47f769053c1edbb639c32d2407788aa80e41f089a4a0f9f4c9f3564202e7"
+  },
+  "SLASH_ERROR_REPORT.INC": {
+    "source": "src/sdk/native/SLASH_ERROR_REPORT.INC",
+    "sha256": "8a86750590eba3ddcf8e16947e6dcc1d94c20cd316a8e94e4fd47b35ef47caa6"
+  },
+  "integration_changes": [
+    "SLASH.LIB adds normal source startup; MAIN is not renamed.",
+    "SLASH_STDIO.LIB delegates optional FILE identity to SLASH_STDIO_ID.INC; no generated-ASM rewrite.",
+    "SLASH_LICENSE.txt preserves the current slash-mz2500 contributors MIT notice.",
+    "SDK files are installed under include/slash; SLASH_ filename prefixes are omitted, public symbols retain their names.",
+    "The startup include is slash/APP.LIB; SLASH_ENTRY and all public symbol names are unchanged."
+  ],
+  "installed_names": {
+    "SLASH.LIB": "slash/APP.LIB",
+    "SLASH_ARGS.LIB": "slash/ARGS.LIB",
+    "SLASH_STDIO.LIB": "slash/STDIO.LIB",
+    "SLASH_STDIO_ID.INC": "slash/STDIO_ID.INC",
+    "IOCS_TRY.LIB": "slash/IOCS_TRY.LIB",
+    "SLASH_DRIVER_CALLS.INC": "slash/DRIVER_CALLS.INC",
+    "SLASH_ERROR_REPORT.LIB": "slash/ERROR_REPORT.LIB",
+    "SLASH_ERROR_REPORT.INC": "slash/ERROR_REPORT.INC",
+    "SLASH_ERROR_DISPLAY.LIB": "slash/ERROR_DISPLAY.LIB",
+    "SLASH_LICENSE.txt": "slash/LICENSE.txt",
+    "SLASH_SDK_PROVENANCE.json": "slash/SDK_PROVENANCE.json"
+  },
+  "native_profile_files": {
+    "slash/NATIVE_APP.LIB": {
+      "sha256": "afdd45c658a3821489a2b501ae247aa10eb0172caab8d2edc8811955118fa6a9",
+      "role": "A4 application startup"
+    },
+    "slash/NATIVE_ARGS.LIB": {
+      "sha256": "8b668699f46d93ab1a28c3e136f053e555005a9e44c6b3e8383908a9d5f200d0",
+      "role": "A4 packet validation"
+    }
+  },
+  "iocs_shared_files": {
+    "mz25iocs/IOCS.LIB": {
+      "sha256": "d5e6e677e2c427fac4ca77334291834a104ef0afb8cb5c994596408473e14145",
+      "role": "shared IOCS wrappers; environment adapter is separate"
+    },
+    "mz25iocs/CALL.LIB": {
+      "sha256": "ce326c29a461072a5616ea32fbc19783b778643dd61bcfcd53047d0db6ed7f66",
+      "role": "shared IOCS wrappers; environment adapter is separate"
+    },
+    "mz25iocs/GRAPHIC.LIB": {
+      "sha256": "b6c5418589827234985c8e90a14d1e3b4599e89863129c72764dcb3f432ad499",
+      "role": "shared IOCS wrappers; environment adapter is separate"
+    },
+    "mz25iocs/PCG.LIB": {
+      "sha256": "fca7e7654fc1bd2e878dfe497c57fab44475962d545ee2c32e5750172f14624d",
+      "role": "shared IOCS wrappers; environment adapter is separate"
+    },
+    "mz25iocs/README.md": {
+      "sha256": "bb4d64b9dbfa9b99ed1baf95b0b884ff9fc2e85b435d2ac6b62d2e2cf236e1ec",
+      "role": "shared IOCS wrappers; environment adapter is separate"
+    }
+  },
+  "additional_slash_files": {
+    "slash/IOCS.LIB": {
+      "sha256": "43d87ccbe498381977713dc7586cdeb8de23593bf0bf206ca8e3b037bcd7e389",
+      "role": "slash environment adapter or wrapper"
+    },
+    "slash/IOCS_CALL.LIB": {
+      "sha256": "e2b2939446cededa2d351b40e819ace418b93f0f12f79bec2a5aed650fd91f3a",
+      "role": "slash environment adapter or wrapper"
+    },
+    "slash/GRAPHIC.LIB": {
+      "sha256": "91fe5d6f6079a2a02be277d20abe6d6a8ac10a63c449a391029df94e2e31ad52",
+      "role": "slash environment adapter or wrapper"
+    },
+    "slash/PCG.LIB": {
+      "sha256": "a2b40e8e251e42344f45c808ab744ea85e5fb099a9b5bbe97159828562c1ef68",
+      "role": "slash environment adapter or wrapper"
+    },
+    "slash/SOUND.LIB": {
+      "sha256": "0372f3915a76b5343cdc8dc4f67ab26de17a95c2bcf4e96b21768f1b888fe4ff",
+      "role": "slash environment adapter or wrapper"
+    },
+    "slash/SOUND_API.INC": {
+      "sha256": "ad235e16261c91bc64c0ef6b619d02bb642ad717b2f924a3159250b883b727d9",
+      "role": "native sound API copied from slash commands/smusic/native/API.INC"
+    }
+  }
+}

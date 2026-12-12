@@ -39,6 +39,25 @@ public class EnvironmentLoader
         if (!string.IsNullOrEmpty(raw.StackTop))
             config.StackTop = ParseAddress(raw.StackTop);
 
+        // slash用： ABIと起動設定を読み込み、対応しない配置アドレスを拒否する。
+        config.SlashAbi = raw.SlashAbi;
+        config.SlashFlags = raw.SlashFlags ?? 2;
+        if (config.SlashFlags is not (0 or 2))
+            throw new InvalidDataException("slash flags must be 0 (native) or 2 (stdout).");
+        config.SlashEntryFunction = raw.SlashEntryFunction ?? "MAIN";
+
+        // slash用：ABI番号とロード先・WORK先の組み合わせを検査する。
+        if (config.SlashAbi == 1)
+        {
+
+            // slash用：4000Hのアプリは既存の領域検査を必須とし、コマンドの配置制約と区別する。
+            if (config.DefaultOrg != 0x4000 || config.SlashFlags != 0 || raw.AreaStart == null || raw.AreaEnd == null || raw.StackTop == null || raw.StackSize <= 0)
+                throw new InvalidDataException("slashAPP requires ORG $4000, native flags and explicit code/WORK/stack areas.");
+        }
+        else if (config.SlashAbi.HasValue &&
+            (config.SlashAbi is not (6 or 7) || config.DefaultOrg != 0x6000 || config.DefaultWork != 0xE000))
+            throw new InvalidDataException("slash requires slash_abi: 1 (app), or 6/7 with default_org: $6000 and default_work: $E000.");
+
         config.NoRom = raw.NoRom;
         config.LowRam = raw.LowRam;
         config.Variants = raw.Variants ?? new List<string>();
@@ -112,6 +131,12 @@ public class EnvironmentLoader
         }
 
         // backend / output の整合 check
+
+        // slash用：Z80の生バイナリ出力とし、モジュールページとの併用を拒否する。
+        if (config.SlashAbi.HasValue &&
+            (config.Backend != BackendKind.Z80 || config.OutputFormat != null || config.ModulePages))
+            throw new InvalidDataException("slash ABI profiles require the Z80 binary backend without module pages.");
+
         if (config.Backend == BackendKind.OscarC && config.OutputFormat != "c_source")
         {
             throw new InvalidDataException(
@@ -529,6 +554,13 @@ public class EnvironmentLoader
     // YAMLデシリアライズ用の内部クラス
     private class EnvFileData
     {
+
+        // slash用：省略可能な設定項目。未指定の場合は既存環境の既定値を維持する。
+        public int? SlashAbi { get; set; }
+        public int? SlashFlags { get; set; }
+        [YamlMember(Alias = "entry_function")]
+        public string? SlashEntryFunction { get; set; }
+
         [YamlMember(Alias = "env_type")]
         public int EnvType { get; set; }
 

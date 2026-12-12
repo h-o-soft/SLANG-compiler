@@ -34,6 +34,13 @@ createRelease() {
     fi
   done
 
+  # slash用：既存の例題収録ループを変えず、slashのソースと説明を追加する。
+  if [ -d "../../examples/mz25slash" ]; then
+    mkdir -p examples/mz25slash
+    cp ../../examples/mz25slash/*.sl examples/mz25slash/ 2>/dev/null
+    cp ../../examples/mz25slash/README.md examples/mz25slash/ 2>/dev/null
+  fi
+
   # examples/X1NATIVE_SLFS: SLFS demo の SL + asset (= 任意 binary、 *.TXT /
   # *.BIN 等)。 SLANG runtime 同梱の slfs-pack が pack するための材料。
   # asset は whitelist 拡張子に当てはまらないため assets/ subdir を丸ごと拾う

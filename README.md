@@ -28,6 +28,10 @@ slangbuild --emit disk -E x1native_slfs examples/X1NATIVE_SLFS/SLFSDEMO.SL -o SL
 
 # 6502 + Commodore 64 (= .prg via oscar64)
 slangbuild -E c64 -I include examples/c64/SPRITE.SL -o SPRITE
+
+# Z80 + MZ-2500 slash
+slangbuild -E mz25slash6 hello.sl -o hello
+
 ```
 
 環境別の詳細: [docs/X1.md](docs/X1.md) (x1native / SLFS) / [docs/SLFS.md](docs/SLFS.md) (SLFS) / [docs/C64.md](docs/C64.md) (Commodore 64)。
@@ -402,6 +406,13 @@ PRINT・INKEY のみ IOCS (`RST 18H`) 経由で実装しており、その他の
 D88 イメージ作成には外部ツール `mzd88` (issaUt/mz2500-tools の C 実装、MIT、`tools/mzd88-{rid}` として 4 platform binary を同梱) を使用し、`mzd88 -blank` で空 D88 を都度生成して main bin (`PROG.OBJ`) と起動用 BASIC ローダ (`runtime/mz2500/J8000.bas.bsd`) を格納します。BASIC ローダは `&H8000` にバイナリをロードして `CALL` する最小のコードで、`mz25iocs.env` の `default_org: "$8000"` と整合しています。
 
 詳細は [docs/MZ2500.md](docs/MZ2500.md) を参照してください。
+
+## mz25slash / mz25slash6/7 ( SHARP MZ-2500 slash )
+
+`mz25slash` は 4000H 開始の slashAPP、`mz25slash6` / `mz25slash7` は 6000H 開始の外部コマンド (ABI6 / ABI7) 用です。slashAPP では `slash/NATIVE_APP.LIB`、外部コマンドでは `slash/APP.LIB` を使います。
+
+MZ-2500 専用 OS slash 上で動作させる環境です。ファイルシステムは BASIC-M25/S25 のシステムを利用しています。slash向け外部コマンドは、`#include "slash/APP.LIB"` を使ってビルドしてください。詳細は [slashサンプルとビルド手順](examples/mz25slash/README.md) を参照してください。
+
 
 ## vgs0 (VGS-Zero)
 

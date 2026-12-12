@@ -1,0 +1,3 @@
+// slash用：環境別の保護入口を選び、共通IOCSラッパーを読み込む。
+#include "slash/IOCS_CALL.LIB"
+#include "mz25iocs/IOCS.LIB"
