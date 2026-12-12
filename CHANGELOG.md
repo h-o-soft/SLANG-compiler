@@ -9,14 +9,14 @@
 - 全部の Z80 の env: `GETREG()` の後の `^A` は、CF が 1 でも A の値だけになる (前は 256 + A)。システムのワークが 18 バイトから 19 バイトになり、
   `_CARRY` から後ろのワークの番地が 1 つ後ろにずれる。ワークの番地を数で書いている ASM は直す。ラベルで参照していれば変わらない (#317)
 - msx2・msxlsx: プログラムは 0100H から動き、プログラムと WORK は 0100H〜CDFFH (約 51KB) に収める。slangbuild がこれを確かめるので、
-  0.29.0 で組めていた 51KB を越えるプログラムは組めなくなる (#321・#329)
-- msx2・msxlsx: `MSX_VWRITE` はプログラムから見えるメモリを転送する。0000H〜3FFFH を渡して BIOS の ROM の中身 (字の形など) を写していたプログラムは、
+  0.29.0 でビルドできていた 51KB を越えるプログラムはビルドできなくなる (#321・#329)
+- msx2・msxlsx: `MSX_VWRITE` はプログラムから見えるメモリを転送する。0000H〜3FFFH を渡して BIOS の ROM の中身 (フォントなど) を転送していたプログラムは、
   `MSX_VWRITE_BIOS` に替える。替えないと、エラーにならずに画面が崩れる (#329)
 - msx2・msxlsx: `#ASM` から `CALL 5` で BDOS を呼んでいるプログラムは `CALL BDOS` に替える。PSG のドライバを使うとき、BDOS の中で割り込みからドライバが呼ばれると暴走することがある (#329)
 - msx2・msxlsx: 終わるとき (MAIN から戻る・`STOP`・ウォームブート・MSX-DOS2 の中断) に、H.TIMI と画面のモードを開始時の状態に戻し、PSG の音量を 0 にする。
   `VDP_` の関数を使うプログラムは、VDP コマンドを止め、スクロールを 0・パレットを初期値・R#8 を開始時の値に戻す。終わった後に画面のモードやパレットが残ることを前提にしたプログラムは動きが変わる (#321・#331・#339)
 - msx2・msxlsx・msxrom: `CONST __STACKTOP` はエラーになる。この行を消す (#324)
-- msxlsx: msx2 と同じ部品・同じメモリの配置になった。`CONST ASM MSXROMADR` は要らなくなり、書いても使われない (いつも 0100H から動く)。
+- msxlsx: msx2 と同じライブラリ・同じメモリの配置になった。いつも 0100H から動くので、`CONST ASM MSXROMADR` は要らなくなり、書いても使われない。
   MSX-DOS2・Nextor の上ではファイルハンドルを使い、サブディレクトリのファイルも開ける (#323)
 - msx2: `FSEEK` が指定した起点 (whence) を使うようになった。前は offset の符号で起点を決めていた (0 以上なら先頭から、負なら誤った起点)。
   失敗のときの戻り値は DOS によって違う。無いファイルを `FOPEN` したときは、MSX-DOS2 で FFD7H、MSX-DOS1 で 00FFH を返す (#320・#322)
@@ -29,7 +29,7 @@
 - zxn・zxs: `COLOR(n)` が効くようになった (前は何もしなかった)。0 以外の値で呼んでいたプログラムは、字の色が変わる (#307)
 - x1native_hufs: 256 バイト以上の `FREAD` がエラーで終わったとき、読み先の「返した数」より後ろ 256 バイトまで (頼んだ大きさの中) の中身は決まらない (#340)
 - slangbuild: hufs-pack の env の `main_load`・`main_exec` が $0000〜$FFFF の外ならエラーにする (前は黙って 16 ビットに詰めていた) (#302)
-- 配布 zip の install.sh・install.bat は、アセンブラ (AILZ80ASM) が無ければ何も写さずに止まる。「展開 → setupenv → install」の順に実行する。
+- 配布 zip の install.sh・install.bat は、アセンブラ (AILZ80ASM) が無ければ何もコピーせずに止まる。「展開 → setupenv → install」の順に実行する。
   アセンブラを `--asm` で渡すときや CI では `--no-tools-check` を付ける (#341)
 
 ### MSX (msx2・msxlsx・msxrom)
@@ -42,13 +42,13 @@
   ファイルの関数を使うプログラムは両方の処理を持つので大きくなる (#322)
 - msx2・msxlsx で `FDELETE`・`FRENAME`・`FFIRST`・`FNEXT` を使える (#301・#322)
 - msx2: `FPUTC` がアセンブルで止まっていたのと、開いていない番号の `FCLOSE` がハンドルを閉じていた (0 なら標準入力) のと、長い名前の `FOPEN` が範囲の外に書いていたのを直した (#320)
-- MSX2 の VDP の部品 `libmsx_vdp` を足した。SCREEN 5・8 に描く `VDP_CLS`・`VDP_PSET`・`VDP_POINT`・`VDP_LINE`・`VDP_BOX`・`VDP_BFILL`・`VDP_CIRCLE`・`VDP_COPY`・`VDP_PUT`、
+- MSX2 の VDP ライブラリ `libmsx_vdp` を足した。SCREEN 5・8 に描く `VDP_CLS`・`VDP_PSET`・`VDP_POINT`・`VDP_LINE`・`VDP_BOX`・`VDP_BFILL`・`VDP_CIRCLE`・`VDP_COPY`・`VDP_PUT`、
   `VDP_LOGOP`・`VDP_WAIT`、パレットの `VDP_PALETTE`・`VDP_PALINIT`、表示ページの `VDP_DISPPAGE`、縦のスクロールの `VDP_VSCROLL`、横のスクロールの `VDP_HSCROLL` (MSX2+・turbo R だけ)。
   msx2・msxlsx・msxrom で使える。y は「ページ × 256 + 行」で、SCREEN 5 では 0〜1023、SCREEN 8 では 0〜511。範囲の外の部分は描かない。MSX1 では何もしない (#331・#332・#337)
 - msx2・msxlsx: MSX-BASIC の `BSAVE "名前",始め,終わり,S` で作った画像のファイルを VRAM のページへ読む `VDP_BLOAD` を足した (#336)
 - 見本 `examples/MSX2VDP.SL`・`examples/MSX2PIC.SL` を足した (#332・#334・#336)
 - トリガーのボタンを読む `STRIG(n)` を足した (msx2・msxlsx・msxrom。n は MSX-BASIC と同じ 0〜4) (#335)
-- msx2・msxlsx で、COM を MSX の ROM カートリッジの像にする `slangbuild --emit romdisk` を足した。COM を `AUTOEXEC.COM` として FAT12 のディスクに入れ、
+- msx2・msxlsx で、COM を MSX の ROM カートリッジのイメージにする `slangbuild --emit romdisk` を足した。COM を `AUTOEXEC.COM` として FAT12 のディスクに書き込み、
   Tablacus DISK ROM Lite と似非DOS for MSX と合わせた `.ROM` を出す。`--rom-type` は `8k` (既定)・`16k`・`32k`、`--romdisk-add` でファイルを足せる。
   `.ROM` の横に出る `<名前>.ROM.LICENSES.txt` は、配布するときに一緒に付ける (#327・#341)
 - msxrom: `INKEY(n)` と `GETL`・`GETLIN`・`LINPUT`・`INPUT` を足した (前は無くてアセンブルで止まった) (#324)
@@ -56,8 +56,8 @@
 - `PSG_INIT` などを 1 つだけ使うプログラムがアセンブルで止まっていたのと、`SPDRV_MOVE`・`SPDRV2_MOVE` に `RET` が無かったのを直した (#321)
 - `PSG_INIT` を 2 回呼ぶと、ドライバが自分を呼び続けていたのを直した (#329)
 - スプライトドライバのモード 1 (`SPDRV_*`) と 2 (`SPDRV2_*`) を 1 つのプログラムで使えるようにした (#325)
-- グラフィック・PSG・スプライトを使うプログラムを slangbuild で組むと、`area check: symbol __STACKTOP not found` で止まっていたのを直した (#326)
-- `MSXGRP.LIB`: `SPMAN_ALLOC_PAT` が字の形などを壊していたのを、パターンを 3800H から順に書くように直した。`SPMAN_UPDATE` が `SP_BUFFER` の外に書くことがあったのも直した (#330・#339)
+- グラフィック・PSG・スプライトを使うプログラムを slangbuild でビルドすると、`area check: symbol __STACKTOP not found` で止まっていたのを直した (#326)
+- `MSXGRP.LIB`: `SPMAN_ALLOC_PAT` がフォントなどを壊していたのを、パターンを 3800H から順に書くように直した。`SPMAN_UPDATE` が `SP_BUFFER` の外に書くことがあったのも直した (#330・#339)
 
 ### ZX Spectrum Next・ZX Spectrum (zxn・zxs)
 
@@ -65,7 +65,7 @@
 - `GETL`・`GETLIN`・`LINPUT`・`INPUT` が動くようにした (前は名前だけで中身が無かった)。`CLS()`・`BORDER(n)` を足した。
   zxn だけ: `SPR_UPDATE`・`SPR_STATUS`・`MOUSE(n)` を足した (#307)
 - zxn の `GETC()` の上位バイトが決まっておらず、`GETC() == 'a'` のような比較が正しく判定されなかったのを直した (#308)
-- zxn: zxnDMA でメモリを写す `DMA_COPY` と埋める `DMA_FILL` を足した。引数の順は `MEMCPY`・`MEMSET` と同じ (#313)
+- zxn: zxnDMA でメモリをコピーする `DMA_COPY` と埋める `DMA_FILL` を足した。引数の順は `MEMCPY`・`MEMSET` と同じ (#313)
 - zxn: Layer 2 に描く `L2_CLS`・`L2_PSET`・`L2_POINT`・`L2_LINE`・`L2_BOX`・`L2_BFILL`・`L2_DRAWBANK` を足した。256×192・320×256・640×256 のどれにも描ける (#315)
 - zxn: 開いたファイルから 8K のページへ読む `FREADPAGE` を足した (#316)
 - zxn: PCM を鳴らす `PCM_PLAY`・`PCM_LOOP`・`PCM_UPDATE`・`PCM_STOP` を足した。符号なし 8 ビット・モノラルで、zxnDMA で DAC に送るので AY と同時に鳴らせる (#318)
@@ -74,7 +74,7 @@
 
 - lsx・x1 にファイルの関数 `FDELETE`・`FRENAME`・`FFIRST`・`FNEXT` を足した (#301)
 - LSX-Dodgers の作業領域の番地を、版によらずに求めるようにした。1.61a 以上で動き、1.63・1.64 でも `INKEY(0)` が押し続けたキーを返す (lsx・x1・cpm) (#311・#314)
-- lsx・x1: `FREAD`・`FWRITE` の後に別の名前を `FOPEN` すると、今のディレクトリでなくドライブの一番上のディレクトリを探していたのを直した (#309)
+- lsx・x1: `FREAD`・`FWRITE` の後に別の名前を `FOPEN` すると、カレントディレクトリではなくルートディレクトリを探していたのを直した (#309)
 - 1 行入力を一度もしないプログラムで、`STOP()` が OS に戻らなかったのを直した (lsx・x1・msx2・cpm・msxlsx) (#306)
 - `sMSG`・`sMSX`・`sNL`・`sPAUSE` を使うプログラムがアセンブルで止まっていたのを直した (lsx・x1・msx2・cpm・msxlsx) (#304)
 
