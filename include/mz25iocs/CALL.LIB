@@ -1,0 +1,27 @@
+// MZ-2500 IOCS版用：BASIC起動環境のIOCSへ直接呼び出す入口。
+// slashの固定部や常駐カーネルは使わない。IOCSエラーはBASIC側の既存エラー出口へ渡る。
+// 通常復帰時は0を返す。割込みからの再入は禁止。
+VAR WORD SLI_SERVICE;
+
+IOCS_ENV_CALL(FN,AA,BB,DD,HH)
+{
+    SLI_SERVICE=FN;
+    ^A=AA; ^BC=BB; ^DE=DD; ^HL=HH;
+    #ASM
+    LD A,(_V_SLI_SERVICE)
+    LD (MIC_SERVICE),A
+    ; BASICの親スタックは既に低位にある。固定1FF0Hへ戻すと親の戻り先を壊す。
+    PUSH IX
+    PUSH IY
+    LD A,(_A)
+    LD BC,(_BC)
+    LD DE,(_DE)
+    LD HL,(_HL)
+    OR A
+    RST 18H
+MIC_SERVICE: DB 0
+    POP IY
+    POP IX
+    #END
+    RETURN 0;
+}

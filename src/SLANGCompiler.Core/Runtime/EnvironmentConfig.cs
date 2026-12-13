@@ -26,6 +26,14 @@ public class EnvironmentConfig
     public int OsType { get; set; }
     public int DefaultOrg { get; set; }
     public int DefaultWork { get; set; }
+
+    // slash用：実行形式のABI番号。未指定の場合は既存環境の動作を維持する。
+    public int? SlashAbi { get; set; }
+    // slash用：SDKの起動入口を明示指定する。既存環境の既定値はMAINとする。
+    public string SlashEntryFunction { get; set; } = "MAIN";
+    // slash用：識別情報のフラグ。ネイティブ形式は0、標準出力対応は2。
+    public int SlashFlags { get; set; } = 2;
+
     /// <summary>スタックの初めの番地の既定 (env の stack_top)。ある env だけ、主の ASM に `__STACKTOP EQU` を出し、
     /// ソースの `CONST __STACKTOP = 番地;` で変えられる (いまは zxn だけ。SLANGINIT が `LD SP,__STACKTOP` する)</summary>
     public int? StackTop { get; set; }

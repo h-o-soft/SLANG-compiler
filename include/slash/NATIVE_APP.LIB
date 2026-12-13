@@ -1,0 +1,10 @@
+// slash用：slashAPPのA4引数を準備し、MAINの終了状態をシェルへ返す。
+
+#include "slash/NATIVE_ARGS.LIB"
+
+// slash用：引数が有効な場合だけアプリ本体を実行する。標準出力リダイレクトは扱わない。
+SLASH_ENTRY()
+{
+ IF (INIT_ARGS()==0) { RETURN 2; }
+ RETURN MAIN();
+}

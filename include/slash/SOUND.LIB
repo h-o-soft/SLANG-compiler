@@ -1,0 +1,29 @@
+// slash用：登録済み音源ドライバの呼出し。登録・解放はこのLIBでは行わない。
+// 6000Hコマンド用。SND_ERROR=0なら成功、非0なら戻り値にエラー番号が入る。
+VAR WORD SND_ERROR;
+
+SND_CALL(OP,COUNT,DATA)
+{
+    ^A=OP; ^BC=COUNT; ^DE=DATA;
+    #ASM
+    LD A,(_A)
+    LD BC,(_BC)
+    LD DE,(_DE)
+    CALL SOUND_API
+    LD (_HL),HL
+    LD HL,0
+    ADC HL,HL
+    LD (_V_SND_ERROR),HL
+    JP SLSAMPLE_SOUND_END
+    INCLUDE "slash/SOUND_API.INC"
+SLSAMPLE_SOUND_END:
+    #END
+    RETURN ^HL;
+}
+
+// slash用：版の取得、再生状態の取得、停止、データ読込み、再生開始。
+SND_VERSION() { RETURN SND_CALL(0,0,0); }
+SND_STATUS() { RETURN SND_CALL(1,0,0); }
+SND_STOP() { RETURN SND_CALL(2,0,0); }
+SND_LOAD(BYTE DATA[],LENGTH) { RETURN SND_CALL(4,LENGTH,DATA); }
+SND_PLAY() { RETURN SND_CALL(5,0,0); }

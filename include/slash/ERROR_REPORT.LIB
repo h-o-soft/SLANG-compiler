@@ -1,0 +1,19 @@
+// slash用：既存の予約領域を使って診断を通知する。戻り値0の場合は呼出し側で表示する。
+
+// slash用：シェルの診断受付機能を確認して通知する。対応していなければ0を返す。
+SLERR_REPORT(DOMAIN,ERROR_NUMBER)
+{
+ ^HL=ERROR_NUMBER;^DE=DOMAIN;
+ #ASM
+ LD HL,(_HL)
+ LD DE,(_DE)
+ CALL SLERR_NOTIFY
+ LD L,A
+ LD H,0
+ LD (_HL),HL
+ JP SLERR_NOTIFY_END
+ INCLUDE "slash/ERROR_REPORT.INC"
+SLERR_NOTIFY_END:
+ #END
+ RETURN ^HL;
+}

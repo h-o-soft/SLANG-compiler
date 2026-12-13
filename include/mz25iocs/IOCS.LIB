@@ -1,0 +1,37 @@
+// MZ-2500用：文字画面と引数表の共通処理。先に環境別CALL.LIBをincludeする。
+// 再入不可。割込みから呼ばない。
+VAR BYTE SLI_DATA[31];
+
+// MZ-2500用：最大32バイトの引数表をCC0Hへ転送してからIOCSへ渡す内部入口。
+SLI_DESCRIPTOR(FN, COUNT)
+{
+    IF ((COUNT==0) OR (COUNT>32)) { RETURN $00F3; }
+    ^BC=COUNT;
+    #ASM
+    LD HL,_V_SLI_DATA
+    LD DE,0CC0H
+    LD BC,(_BC)
+    LDIR
+    #END
+    RETURN IOCS_ENV_CALL(FN,0,0,0,$0CC0);
+}
+
+// MZ-2500用：カーソルを0始まりの文字座標へ移動する。
+IOCS_LOCATE(X,Y) { RETURN IOCS_ENV_CALL($6F,0,0,0,(Y<<8) OR X); }
+
+// MZ-2500用：文字画面を消去する。グラフィック画面は消さない。
+IOCS_TCLR() { RETURN IOCS_ENV_CALL($70,0,0,0,0); }
+
+// MZ-2500用：表示する文字の色と属性を設定する。属性の10HはPCG1を選ぶ。
+IOCS_SETTCOLOR(COLOR,ATR)
+{
+    MEM[$05F4]=COLOR; MEM[$05F6]=COLOR;
+    MEM[$05F5]=ATR; MEM[$05F7]=ATR;
+    RETURN 0;
+}
+
+// MZ-2500用：文字を1個IOCSへ表示する。標準出力のリダイレクトは通さない。
+IOCS_CRT1C(CH) { RETURN IOCS_ENV_CALL($03,CH,CH<<8,0,0); }
+
+// MZ-2500用：テキスト画面を通常スクロール・80桁25行・8x8フォントへ初期化する。
+IOCS_TEXT80() { RETURN IOCS_ENV_CALL($64,0,0,0,0); }

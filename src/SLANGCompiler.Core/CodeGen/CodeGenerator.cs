@@ -331,6 +331,10 @@ public class CodeGenerator
 
     public string Generate()
     {
+
+        // slash用：専用プロファイルの検査は追加ファイルへ任せ、既存の生成順序は変えない。
+        SlashProfileCodegen.Validate(_envConfig, _module, _diagnostics);
+
         // === Phase 1: 関数本体の生成（_calledFunctions収集） ===
         var funcEmitter = new Z80Emitter();
         var savedEmitter = _e;
@@ -414,6 +418,13 @@ public class CodeGenerator
                         && tokens[1].Equals("MAIN", StringComparison.OrdinalIgnoreCase))
                     {
                         EmitGlobalInit();
+
+                        // slash用： 終了処理を担当するSDKの入口を呼び出し、終了時はシェルへ戻す。
+                        if (_envConfig?.SlashEntryFunction is string entry && entry != "MAIN")
+                        {
+                            _e.Instruction("CALL", entry);
+                            continue;
+                        }
                     }
                     if (!string.IsNullOrWhiteSpace(line))
                         _e.Raw(line);
@@ -443,7 +454,12 @@ public class CodeGenerator
                 _e.Instruction("CALL", "RUNTIME_INIT");
             _e.Instruction("LD", "IY,__IYWORK");
             EmitGlobalInit();
-            _e.Instruction("CALL", "MAIN");
+
+            // slash用：指定された起動入口を呼ぶ。未指定の場合は既存のMAIN呼出しを維持する。
+            if (_envConfig?.SlashEntryFunction is string entry && entry != "MAIN")
+                _e.Instruction("CALL", entry);
+            else
+                _e.Instruction("CALL", "MAIN");
             _e.Instruction("RET");
         }
         _e.Blank();
@@ -576,6 +592,9 @@ public class CodeGenerator
                     _e.Raw($"DB ${0x50 + (o.OrgAddress >> 13):X2},{o.Page}");
             }
         }
+
+        // slash用：専用の識別情報だけを追加し、既存の末尾・WORK生成はそのまま使う。
+        SlashProfileCodegen.EmitFooter(_e, _envConfig);
 
         // プログラム末尾マーカー
         _e.Label("SLANG_PROG_END");

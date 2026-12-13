@@ -1,0 +1,80 @@
+// slash用：IOCS失敗を呼出し元へ返す共通入口。固定部とエラー復帰領域は呼出し側で用意する。
+
+// 固定部FDF0hのエラー入口を使い、IOCSの失敗をこの呼出元へ返す。
+// ^HLに副処理アドレスを設定して呼ぶ。戻り^HLは0=正常、非0=IOCSエラー。
+// 呼出しは直列のみ。固定部は呼出元が設置し、FE30h～FE5Fhを共用する。
+
+// slash用：^HLの副処理を実行する。^HLの戻り値は0が正常、非0がIOCSエラー。直列呼出し専用。
+IOCS_TRY()
+{
+    #ASM
+    LD HL,(_HL)
+    LD (IT_OP),HL
+    LD A,I
+    PUSH AF
+    POP HL
+    LD (0FE44H),HL
+    DI
+    LD (0FE38H),SP
+    LD (0FE3AH),IY
+    LD (0FE3CH),IX
+    LD HL,(059EH)
+    LD (0FE3EH),HL
+    LD HL,IT_RECOVER
+    LD (0FE42H),HL
+    LD HL,0
+    LD (0FE40H),HL
+    LD HL,0FE30H
+    LD BC,08B5H
+    XOR A
+    OUT (0B4H),A
+    INIR
+    LD HL,0570H
+    LD DE,0FE48H
+    LD BC,24
+    LDIR
+    ; IOCSのエラー共通出口はコールバック前に0570hへCPUマップを戻す。
+    ; 捕捉中は固定部と呼出元をその既定マップにも残す。
+    LD HL,0FE30H
+    LD DE,0570H
+    LD BC,8
+    LDIR
+    LD HL,0FDF0H
+    LD (059EH),HL
+    EI
+    CALL IT_CALL
+    JR IT_FINISH
+IT_RECOVER:
+    ; 共通出口のERCVR/ERRXを通過した後にコールバックが来るため、二重回復しない。
+IT_FINISH:
+    DI
+    LD HL,(0FE3EH)
+    LD (059EH),HL
+    LD HL,0FE48H
+    LD DE,0570H
+    LD BC,24
+    LDIR
+    LD HL,0FE30H
+    LD BC,08B5H
+    XOR A
+    OUT (0B4H),A
+    OTIR
+    LD IY,(0FE3AH)
+    LD IX,(0FE3CH)
+    LD A,(0FE40H)
+    LD L,A
+    LD H,0
+    LD (_HL),HL
+    LD HL,(0FE44H)
+    PUSH HL
+    POP AF
+    JP PO,IT_END
+    EI
+    JP IT_END
+IT_CALL:
+    LD HL,(IT_OP)
+    JP (HL)
+IT_OP: DW 0
+IT_END:
+    #END
+}

@@ -1,0 +1,51 @@
+// MZ-2500用：MZ-2500 IOCS描画ラッパー。MAGIC用GRAPH.LIBとは別のライブラリ。
+#include "mz25iocs/IOCS.LIB"
+
+// MZ-2500用：16色の320/640×200/400モードを初期化する。非対応の指定は変更前に拒否する。
+IOCS_GINIT(W,H,C)
+VAR WORD MODE;
+{
+    IF ((C!=16) OR ((W!=320) AND (W!=640)) OR ((H!=200) AND (H!=400))) { RETURN $00F3; }
+    MODE=$10;
+    IF (W==640) { MODE=MODE OR $80; }
+    IF (H==400) { MODE=MODE OR $40; }
+    RETURN IOCS_ENV_CALL($51,MODE,0,0,0);
+}
+
+// MZ-2500用：指定色で現在のグラフィック描画ページを消去する。
+IOCS_CLS(C) { RETURN IOCS_ENV_CALL($45,C,0,0,0); }
+
+// MZ-2500用：LINE/BOXの共通引数表を作る内部処理。座標はWORD、色と描画方法はBYTE。
+SLI_RECT_DATA(X1,Y1,X2,Y2,C,M)
+VAR WORD WORDS[];
+{
+    SLI_DATA[0]=C; SLI_DATA[1]=0;
+    WORDS=&SLI_DATA[2];
+    WORDS[0]=X1; WORDS[1]=Y1; WORDS[2]=X2; WORDS[3]=Y2;
+    SLI_DATA[10]=M; SLI_DATA[11]=$FF; SLI_DATA[12]=$FF;
+}
+
+// MZ-2500用：BOXを1回呼ぶ。M=0は枠線、1はパターン枠線、2は塗りつぶし、3はパターン塗りつぶし。
+IOCS_BOX(X1,Y1,X2,Y2,C,M)
+{
+    IF (M>3) { RETURN $00F3; }
+    SLI_RECT_DATA(X1,Y1,X2,Y2,C,M);
+    RETURN SLI_DESCRIPTOR($4B,13);
+}
+
+// MZ-2500用：2点を実線で結ぶ。
+IOCS_LINE(X1,Y1,X2,Y2,C)
+{
+    SLI_RECT_DATA(X1,Y1,X2,Y2,C,0);
+    RETURN SLI_DESCRIPTOR($49,13);
+}
+
+// MZ-2500用：点を1個描く。点の引数表は6バイト。
+IOCS_PSET(X,Y,C)
+{
+    SLI_RECT_DATA(X,Y,X,Y,C,0);
+    RETURN SLI_DESCRIPTOR($48,6);
+}
+
+// MZ-2500用：描画先ページと表示フラグをIOCSへ渡す。モードに合った値を指定する。
+IOCS_SCREEN_RAW(FN,VALUE) { RETURN IOCS_ENV_CALL($53,FN,0,0,VALUE); }
