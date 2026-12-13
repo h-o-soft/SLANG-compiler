@@ -74,12 +74,14 @@ MZ-2500 用 BASIC システム / IOCS 環境 (`-E mz25iocs`) の `slangbuild --e
 
 | 配布物名 | repo 配置先 | 配布 zip 配置先 | 取得日 | 改変有無 |
 |---|---|---|---|---|
-| `mzd88` (osx-arm64 binary) | `tools/mzd88-osx-arm64` | `tools/mzd88` (= rename) | 2026-05-10 | source 改変なし、ローカルで `cc -Os` build |
-| `mzd88` (osx-x64 binary) | `tools/mzd88-osx-x64` | `tools/mzd88` (= rename) | 2026-05-10 | source 改変なし、ローカルで `clang -arch x86_64 -Os` build |
-| `mzd88` (linux-x64 binary) | `tools/mzd88-linux-x64` | `tools/mzd88` (= rename) | 2026-05-10 | source 改変なし、ローカルで `zig cc -target x86_64-linux-musl -Os -Wl,-s` build |
-| `mzd88.exe` (win-x64 binary) | `tools/mzd88-win-x64.exe` | `tools/mzd88.exe` (= rename) | 2026-05-10 | source 改変なし、ローカルで `zig cc -target x86_64-windows-gnu -Os -Wl,-s` build |
+| `mzd88` (osx-arm64 binary) | `tools/mzd88-osx-arm64` | `tools/mzd88` (= rename) | 2026-12-13 | source 改変なし、macOS で `cc -Os` build |
+| `mzd88` (osx-x64 binary) | `tools/mzd88-osx-x64` | `tools/mzd88` (= rename) | 2026-12-13 | source 改変なし、macOS で `clang -arch x86_64 -Os` build |
+| `mzd88` (linux-x64 binary) | `tools/mzd88-linux-x64` | `tools/mzd88` (= rename) | 2026-12-13 | source 改変なし、zig 0.17.1 の `zig cc -target x86_64-linux-musl -Os -Wl,-s` で build |
+| `mzd88.exe` (win-x64 binary) | `tools/mzd88-win-x64.exe` | `tools/mzd88.exe` (= rename) | 2026-12-13 | source 改変なし、zig 0.17.1 の `zig cc -target x86_64-windows-gnu -Os -Wl,-s` で build |
 
 **取得元**: `https://github.com/issaUt/mz2500-tools` (= `mzd88.c` の C 実装)
+
+**元のコミット**: `af212845b1e804d0ac3198bb0cfc9cff6a04d35f` (2026-11-01)。4 つとも、このコミットの `mzd88.c` から作っています
 
 **License**: MIT License (= `LICENSE` ファイルあり、Copyright (c) 2026 issaUt)。許諾の文の全文は repo root の `LICENSE` の mzd88 の項
 
