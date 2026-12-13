@@ -256,7 +256,7 @@ public class Msx2BaseTests : IDisposable
         // キーバッファは空 (読み出し位置を書き込み位置に合わせる)。DOS に戻った後、残っていたキーが DOS への入力にならない
         Assert.Equal(0xFBF3, mem[Putpnt] | mem[Putpnt + 1] << 8);
         Assert.Equal(0xFBF3, mem[Getpnt] | mem[Getpnt + 1] << 8);
-        // 割り込みを禁止している間に書き換える (割り込み処理がキーバッファに足すのと重ならない)
+        // 割り込み処理によるキーバッファへの追加と重ならないように、割り込みを禁止している間に書き換える
         Assert.Equal(new[] { false, false }, _iffAtGetpnt);
     }
 
