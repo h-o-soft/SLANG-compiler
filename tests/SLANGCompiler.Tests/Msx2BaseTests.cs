@@ -7,7 +7,7 @@ namespace SLANGCompiler.Tests;
 
 /// <summary>
 /// msx2 の env の始まりと終わり (runtime/libmsx2_base.asm)。TPA の検査・ページ 3 の場所 (P3) とスタック・
-/// 終わるときに戻す物 (H.TIMI・PSG の音量・画面のモード・($0001))・MSX-DOS2 の中断のルーチン。断片を MiniZ80 で動かす。
+/// 終わるときに戻す物 (H.TIMI・PSG の音量・キーバッファ・画面のモード・($0001))・MSX-DOS2 の中断のルーチン。断片を MiniZ80 で動かす。
 /// P3 の入口と BDOS の入口は <see cref="Msx2TrampolineTests"/>
 /// </summary>
 public class Msx2BaseTests : IDisposable
@@ -202,16 +202,28 @@ public class Msx2BaseTests : IDisposable
         else Assert.Null(dos.Defab);
     }
 
+    private const int Putpnt = 0xF3F8;    // キーバッファの書き込み位置
+    private const int Getpnt = 0xF3FA;    // キーバッファの読み出し位置
+
+    /// <summary>GETPNT を書き換えたときの割り込みの許可 (1 バイト書くたびに 1 つ)</summary>
+    private readonly List<bool> _iffAtGetpnt = new();
+
     private (MiniZ80 Cpu, byte[] Mem, List<(int Port, int Value)> Outs, List<(int Ix, int A)> Bios) ExitMachine(int scrNow, int scrSaved)
     {
         var mem = new byte[0x10000];
         var outs = new List<(int, int)>();
         var bios = new List<(int, int)>();
+        MiniZ80? self = null;
         var cpu = new MiniZ80(mem)
         {
             SP = 0xF800,
             LabelBase = 0xE000,
             OnOut = (port, a) => outs.Add((port & 0xFF, a)),
+            Map = (a, write) =>
+            {
+                if (write && a is Getpnt or Getpnt + 1) _iffAtGetpnt.Add(self!.Iff);
+                return (mem, a);
+            },
             OnCall = (target, c) =>
             {
                 if (target != "$001c") return false;
@@ -228,15 +240,24 @@ public class Msx2BaseTests : IDisposable
         mem[cpu.LabelAddress("scrmodbk")] = (byte)scrSaved;
         mem[0xFCAF] = (byte)scrNow;
         mem[0xFCC0] = 0x00; mem[0xFCC1] = 0x80;
+        // STICK で操作している間に BIOS がキーバッファに足した 3 つのキーが、読み出されずに残っている
+        mem[Putpnt] = 0xF3; mem[Putpnt + 1] = 0xFB;
+        mem[Getpnt] = 0xF0; mem[Getpnt + 1] = 0xFB;
+        self = cpu;
         return (cpu, mem, outs, bios);
     }
 
     private List<string> ExitPieces() => MiniZ80.Fragments(_repo, "libmsx2_base.asm", "MSX2EXIT", "MSX2ABORT", "MSX2RESTORE");
 
-    private static void AssertRestored(byte[] mem, List<(int Port, int Value)> outs)
+    private void AssertRestored(byte[] mem, List<(int Port, int Value)> outs)
     {
         Assert.Equal(new byte[] { 0xC9, 0xC9, 0xC9, 0xC9, 0xC9 }, mem[0xFD9F..0xFDA4]);
         Assert.Equal(new (int, int)[] { (0xA0, 8), (0xA1, 0), (0xA0, 9), (0xA1, 0), (0xA0, 10), (0xA1, 0) }, outs);
+        // キーバッファは空 (読み出し位置を書き込み位置に合わせる)。DOS に戻った後、残っていたキーが DOS への入力にならない
+        Assert.Equal(0xFBF3, mem[Putpnt] | mem[Putpnt + 1] << 8);
+        Assert.Equal(0xFBF3, mem[Getpnt] | mem[Getpnt + 1] << 8);
+        // 割り込みを禁止している間に書き換える (割り込み処理がキーバッファに足すのと重ならない)
+        Assert.Equal(new[] { false, false }, _iffAtGetpnt);
     }
 
     [Theory]
