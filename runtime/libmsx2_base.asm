@@ -482,7 +482,7 @@ JP MSX2EXIT
 ; @name MSX2EXIT
 ; @resident shared
 ; @calls MSX2RESTORE,sWORK
-; 終わり (MAIN から戻る・STOP・($0001) を通るウォームブート)。H.TIMI・PSG・画面を戻し、
+; 終わり (MAIN から戻る・STOP・($0001) を通るウォームブート)。H.TIMI・PSG・画面を戻し、キーバッファを空にして、
 ; ($0001) を始まりの値に戻して DOS へ
 CALL MSX2RESTORE
 LD HL,(WBOOTBK)
@@ -513,7 +513,7 @@ RET
 ; @name MSX2RESTORE
 ; @resident shared
 ; @calls sWORK
-; H.TIMI の 5 バイトを始まりの値に戻し、PSG の音量 (レジスタ 8〜10) を 0 にする。
+; H.TIMI の 5 バイトを始まりの値に戻し、PSG の音量 (レジスタ 8〜10) を 0 にして、キーバッファを空にする。
 ; 画面のモードが始まりと違えば CHGMOD で戻す (同じなら画面を消さない)。
 ; VDP の部品 (libmsx_vdp) が VDPEXITHOOK でつないだ戻し (M2EXITVDP、0 = 無し) を、CHGMOD の前に A = 0、
 ; 後に A = 1 で呼ぶ (モードが同じで CHGMOD を呼ばないときも A = 1 で呼ぶ)。M2EXITVDP は SLANGINIT が WORK を
@@ -533,6 +533,12 @@ LD A,C
 INC A
 CP 11
 JR C,.vol
+; キーバッファを空にする。BIOS の KILBUF と同じく、書き込み位置 PUTPNT (F3F8H) の値を読み出し位置 GETPNT (F3FAH) へ写す。
+; STICK・STRIG はキーボードを直接読み、キーバッファの入力を読み出さないので、実行中に押したキーが残り、
+; DOS に戻った後に DOS への入力として処理される (上カーソルなら COMMAND2 がコマンド履歴をさかのぼる)。
+; 割り込み処理がキーバッファに足すのと重ならないように、割り込みを禁止している間に行う
+LD HL,($F3F8)
+LD ($F3FA),HL
 EI
 XOR A
 CALL .vdp
