@@ -140,7 +140,7 @@ END;
 
     /// <summary>
     /// 13H・17H と、その前と後の 5FH の A を決める偽の BDOS。5FH の B・D を記録する。
-    /// 5FH は B を 0 にして戻る (MSX-DOS1 の無い呼び出しと同じ)
+    /// 5FH は B を 0 にして戻る。MSX-DOS1 に存在しない BDOS 呼び出しを行った場合と同じ
     /// </summary>
     private sealed class FakeBdos
     {
@@ -224,7 +224,7 @@ END;
         Assert.Equal(new[] { flush, op == "fdelete" ? "13" : "17", flush }, calls.Where(c => c != "19"));
     }
 
-    /// <summary>消す・変える前の書き出しの結果は見ない (前の操作の分)</summary>
+    /// <summary>消す・変える前の書き出しの結果は、前の操作の分なので見ない</summary>
     [Theory]
     [InlineData("liblsx_file.asm", "fdelete")]
     [InlineData("liblsx_file.asm", "frename")]
