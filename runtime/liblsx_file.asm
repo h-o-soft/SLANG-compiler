@@ -607,10 +607,13 @@ LD DE,LSXTFCB
 LD C,$13  ; _FDEL
 CALL LSXXBDOS
 ; LSX は、クラスタの無いファイルを消すとき、ディレクトリの緩衝を書き換えたところで戻る。
-; ここでディスクに書き出す (書けなかったときは、LSX のディスクの誤りの扱いになる)
+; ここでディスクに書き出す。消せなかったときも、書き出せなかったときも 255
 PUSH AF
 CALL LSXXFLUSH
-POP AF
+POP BC
+OR B
+ADD A,$FF
+SBC A,A
 LD L,A
 LD H,0
 RET
@@ -661,11 +664,14 @@ LD (LSXTFCB+16+13),A
 LD DE,LSXTFCB
 LD C,$17  ; _FREN
 CALL LSXXBDOS
-; LSX の名前の変更は、ディレクトリの緩衝を書き換えたところで戻る。ここでディスクに書き出す
-; (書けなかったときは、LSX のディスクの誤りの扱いになる)
+; LSX の名前の変更は、ディレクトリの緩衝を書き換えたところで戻る。ここでディスクに書き出す。
+; 変えられなかったときも、書き出せなかったときも 255
 PUSH AF
 CALL LSXXFLUSH
-POP AF
+POP BC
+OR B
+ADD A,$FF
+SBC A,A
 LD L,A
 LD H,0
 RET
@@ -853,10 +859,14 @@ RET
 
 ; ディスクの緩衝を書き出す (BDOS 5FH)。LSX は最後に検索で見つけた項目の写しを持っていて、
 ; 同じ名前を消す・変えるときにディスクの項目でなくその写しを書き換えてしまう (FAT だけが空く)。
-; 5FH はその写しを捨てるので、消す・変える前に呼ぶ
+; 5FH はその写しを捨てるので、消す・変える前に呼ぶ。D=$FF で、データと FAT の写しも捨てる
+; (LSX-Dodgers 1.65 は D=0 だと FAT の写しを残す)。
+; 書き出せなければ A が 0 でない (LSX-Dodgers 1.65 からは $FF、MSX-DOS2 はエラーコード)。
+; LSX-Dodgers 1.64 までは、LSX のディスクの誤りの扱いになって戻らない。MSX-DOS1 などの 5FH の無い DOS は A=0。
+; FDELETE・FRENAME は、13H・17H の A と後の 5FH の A のどちらかが 0 でなければ 255 を返す
 LSXXFLUSH:
 LD B,$FF
-LD D,0
+LD D,$FF
 LD C,$5F  ; _FLUSH
 JP LSXXBDOS
 

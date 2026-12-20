@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.RegularExpressions;
 using Xunit;
 
@@ -128,5 +129,123 @@ END;
         Assert.DoesNotContain("LSXTFCB", asm);
         Assert.DoesNotContain("LSXDTA", asm);
         Assert.DoesNotContain("LSXXFIND", asm);
+    }
+
+    // FDELETE・FRENAME の戻り値。断片を MiniZ80 で動かし、BDOS は偽物で受ける
+
+    private const int Tfcb = 0x8100;     // LSXTFCB (37 バイト)
+    private const int Dta = 0x8180;      // LSXDTA
+    private const int OldName = 0x9000;
+    private const int NewName = 0x9020;
+
+    /// <summary>
+    /// 13H・17H と、その前と後の 5FH の A を決める偽の BDOS。5FH の B・D を記録する。
+    /// 5FH は B を 0 にして戻る (MSX-DOS1 の無い呼び出しと同じ)
+    /// </summary>
+    private sealed class FakeBdos
+    {
+        public int OpA, BeforeFlushA, AfterFlushA;
+        public readonly List<string> Calls = new();
+
+        public bool Call(string target, MiniZ80 c)
+        {
+            if (target != "bdos") return false;
+            switch (c.C)
+            {
+                case 0x5F:
+                    var after = Calls.Any(x => x is "13" or "17");
+                    Calls.Add($"5F B={c.B:X2} D={c.D:X2}");
+                    c.A = after ? AfterFlushA : BeforeFlushA;
+                    c.B = 0;
+                    return true;
+                case 0x13:
+                case 0x17:
+                    Calls.Add($"{c.C:X2}");
+                    c.A = OpA;
+                    return true;
+                case 0x19:
+                    Calls.Add("19");
+                    c.A = 0;
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    private (int HL, List<string> Calls) RunOp(string file, string op, int opA, int afterFlushA,
+        int beforeFlushA = 0, string oldName = "OLD.TXT")
+    {
+        var dos = new FakeBdos { OpA = opA, BeforeFlushA = beforeFlushA, AfterFlushA = afterFlushA };
+        var mem = new byte[0x10000];
+        var cpu = new MiniZ80(mem) { SP = 0xF000, LabelBase = 0xA000, OnCall = dos.Call };
+        cpu.PlaceLabel("lsxtfcb", Tfcb);
+        cpu.PlaceLabel("lsxdta", Dta);
+        Encoding.ASCII.GetBytes(oldName + "\0").CopyTo(mem, OldName);
+        Encoding.ASCII.GetBytes("NEW.TXT\0").CopyTo(mem, NewName);
+        var body = MiniZ80.Fragments(_repo, file, "FDELETE", "FRENAME", "LSXXNAME", "FWORKX");
+        cpu.HL = OldName;
+        cpu.DE = NewName;
+        Assert.Null(cpu.Run(body, op));
+        return (cpu.HL, dos.Calls);
+    }
+
+    /// <summary>
+    /// 消す・変える (13H・17H) の A と、その後の書き出し (5FH) の A のどちらかが 0 でなければ 255。
+    /// LSX-Dodgers 1.65 からは、書き出せないと 5FH が $FF を返す。MSX-DOS2 はエラーコード ($F8 など) を返す
+    /// </summary>
+    [Theory]
+    [InlineData("liblsx_file.asm", "fdelete", 0x00, 0x00, 0)]
+    [InlineData("liblsx_file.asm", "fdelete", 0x00, 0xFF, 255)]
+    [InlineData("liblsx_file.asm", "fdelete", 0x00, 0xF8, 255)]
+    [InlineData("liblsx_file.asm", "fdelete", 0xFF, 0x00, 255)]
+    [InlineData("liblsx_file.asm", "fdelete", 0xFF, 0xFF, 255)]
+    [InlineData("liblsx_file.asm", "frename", 0x00, 0x00, 0)]
+    [InlineData("liblsx_file.asm", "frename", 0x00, 0xFF, 255)]
+    [InlineData("liblsx_file.asm", "frename", 0x00, 0xF8, 255)]
+    [InlineData("liblsx_file.asm", "frename", 0xFF, 0x00, 255)]
+    [InlineData("liblsx_file.asm", "frename", 0xFF, 0xFF, 255)]
+    [InlineData("libmsx2_file.asm", "fdelete", 0x00, 0x00, 0)]
+    [InlineData("libmsx2_file.asm", "fdelete", 0x00, 0xFF, 255)]
+    [InlineData("libmsx2_file.asm", "fdelete", 0x00, 0xF8, 255)]
+    [InlineData("libmsx2_file.asm", "fdelete", 0xFF, 0x00, 255)]
+    [InlineData("libmsx2_file.asm", "fdelete", 0xFF, 0xFF, 255)]
+    [InlineData("libmsx2_file.asm", "frename", 0x00, 0x00, 0)]
+    [InlineData("libmsx2_file.asm", "frename", 0x00, 0xFF, 255)]
+    [InlineData("libmsx2_file.asm", "frename", 0x00, 0xF8, 255)]
+    [InlineData("libmsx2_file.asm", "frename", 0xFF, 0x00, 255)]
+    [InlineData("libmsx2_file.asm", "frename", 0xFF, 0xFF, 255)]
+    public void DeleteRename_FailsWhenTheFlushAfterFails(string file, string op, int opA, int afterFlushA, int expect)
+    {
+        var (hl, calls) = RunOp(file, op, opA, afterFlushA);
+        Assert.Equal(expect, hl);
+        // 消す・変える前と後に書き出す。どちらも全ドライブ (B=$FF) を、書き出してから捨てる (D=$FF)。
+        // FRENAME は、名前にドライブが無いので先に今のドライブ (19H) を聞く
+        const string flush = "5F B=FF D=FF";
+        Assert.Equal(new[] { flush, op == "fdelete" ? "13" : "17", flush }, calls.Where(c => c != "19"));
+    }
+
+    /// <summary>消す・変える前の書き出しの結果は見ない (前の操作の分)</summary>
+    [Theory]
+    [InlineData("liblsx_file.asm", "fdelete")]
+    [InlineData("liblsx_file.asm", "frename")]
+    [InlineData("libmsx2_file.asm", "fdelete")]
+    [InlineData("libmsx2_file.asm", "frename")]
+    public void DeleteRename_IgnoreTheFlushBefore(string file, string op)
+    {
+        var (hl, _) = RunOp(file, op, 0x00, 0x00, beforeFlushA: 0xFF);
+        Assert.Equal(0, hl);
+    }
+
+    /// <summary>名前が使えなければ、BDOS を呼ばずに 255</summary>
+    [Theory]
+    [InlineData("liblsx_file.asm", "fdelete")]
+    [InlineData("liblsx_file.asm", "frename")]
+    [InlineData("libmsx2_file.asm", "fdelete")]
+    [InlineData("libmsx2_file.asm", "frename")]
+    public void DeleteRename_BadName_DoesNotCallDos(string file, string op)
+    {
+        var (hl, calls) = RunOp(file, op, 0x00, 0x00, oldName: "*.TXT");
+        Assert.Equal(255, hl);
+        Assert.Empty(calls);
     }
 }

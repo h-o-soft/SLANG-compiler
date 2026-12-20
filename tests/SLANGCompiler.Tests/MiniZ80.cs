@@ -169,7 +169,7 @@ internal sealed class MiniZ80
 
     private static readonly Regex LocalRef = new(@"(?<![\w.$])\.([a-z_]\w*)", RegexOptions.Compiled);
     private static readonly Regex LabelLine = new(@"^(?:(\.[a-z_][\w.]*):?|([a-z_][\w.]*):)$", RegexOptions.Compiled);
-    private static readonly Regex LabelRefRe = new(@"^\(([a-z_.][\w.]*)(?:\+(\d+))?\)$", RegexOptions.Compiled);
+    private static readonly Regex LabelRefRe = new(@"^\(([a-z_.][\w.]*)(?:\+(\d+))*\)$", RegexOptions.Compiled);
     private static readonly Regex NameRe = new(@"^[a-z_.][\w.]*$", RegexOptions.Compiled);
 
     /// <summary>注釈の `;` の位置 (引用符の中の `;` は注釈でない)。無ければ -1</summary>
@@ -722,7 +722,7 @@ internal sealed class MiniZ80
         if (PortRe.Match(s) is { Success: true } p && Num(p.Groups[1].Value) is int addr) return addr & 0xFFFF;   // (数)
         var m = LabelRefRe.Match(s);
         if (!m.Success || m.Groups[1].Value is "hl" or "de" or "bc" or "sp" or "ix" or "iy" or "c") return null;
-        var off = m.Groups[2].Success ? int.Parse(m.Groups[2].Value) : 0;
+        var off = m.Groups[2].Captures.Sum(c => int.Parse(c.Value));   // (名前+16+13) のように足す数が続いてもよい
         var name = m.Groups[1].Value;
         return ((_equ.TryGetValue(name, out var q) ? q : LabelAddress(name)) + off) & 0xFFFF;
     }
