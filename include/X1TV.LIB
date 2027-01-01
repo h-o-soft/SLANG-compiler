@@ -1,0 +1,89 @@
+///
+/// X1TV.LIB — X1 のスーパーインポーズ (テレビやビデオの映像に X1 の画面を重ねる)
+///
+/// 対象: x1native・x1native_slfs・x1native_hufs
+///
+/// TV_WIDTH(40);          // 15kHz の 40 桁。画面を消す
+/// TV_MODE(TV_SUPER);     // 映像に重ねる。黒 (色 0) の所に映像が見える
+///
+/// 中で使う名前は TVL_ で始まる。利用者の名前には使わない
+///
+
+// TV_MODE に渡す値
+CONST TV_VIDEO     = $1C;   // 映像だけ
+CONST TV_COMPUTER  = $1D;   // X1 の画面だけ
+CONST TV_SUPERDARK = $1E;   // 重ねる。映像を暗くする
+CONST TV_SUPER     = $1F;   // 重ねる
+
+// TV_WIDTH(n): n が 40 以下なら 40 桁、41 以上なら 80 桁にして、画面を消す。
+//   WIDTH と違い、X1turbo で高解像度のスイッチのときも 15kHz の設定にする
+MACHINE TV_WIDTH(1): TVL_WIDTH;
+
+// TV_MODE(code): 0 = 成功、$FFFF = サブ CPU が受け付けない。このときは、キー入力などでサブ CPU を使う前に送り直す
+MACHINE TV_MODE(1): TVL_MODE;
+
+#IF OS_TYPE != 4
+#ASM
+#error "X1TV.LIB supports x1native, x1native_slfs and x1native_hufs only"
+#END
+#END
+
+#ASM
+; @calls sWORK,INIT_CRTC,clear_screen,_C4025L,_C8025L
+TVL_WIDTH:
+  LD    A,L
+  CP    41
+  LD    A,40
+  LD    HL,_C4025L
+  JR    C,TVL_WIDTH1
+  LD    A,80
+  LD    HL,_C8025L
+TVL_WIDTH1:
+  LD    (AT_WIDTH),A
+  CALL  INIT_CRTC
+  JP    clear_screen
+
+; サブ CPU に $E7 とコードを続けて送る。前に $E7 だけ送れていれば、サブ CPU はコードを待っているので、コードから送る
+TVL_MODE:
+  LD    A,(TVL_HALF)
+  OR    A
+  JR    NZ,TVL_MODE1
+  LD    H,$E7
+  CALL  TVL_OUT
+  JR    C,TVL_ERR
+  LD    A,1
+  LD    (TVL_HALF),A
+TVL_MODE1:
+  LD    H,L
+  CALL  TVL_OUT
+  JR    C,TVL_ERR
+  XOR   A
+  LD    (TVL_HALF),A
+  LD    HL,0
+  RET
+TVL_ERR:
+  LD    HL,$FFFF
+  RET
+; H をサブ CPU に送る。65536 回見ても書けなければ CF=1
+TVL_OUT:
+  LD    DE,0
+  LD    BC,$1A01
+TVL_OUT1:
+  IN    A,(C)
+  AND   $40
+  JR    Z,TVL_OUT2
+  DEC   DE
+  LD    A,D
+  OR    E
+  JR    NZ,TVL_OUT1
+  SCF
+  RET
+TVL_OUT2:
+  LD    BC,$1900
+  LD    A,H
+  OUT   (C),A
+  OR    A
+  RET
+TVL_HALF:                 ; 0 以外 = $E7 だけ送れた
+  DB    0
+#END
