@@ -551,6 +551,8 @@ VSYNC(num)及びVSYNC_CHECK()関数内でVBLANK期間に入った場合、自動
 | `CHIPLIB.LIB` | マップ + チップスプライト + マスク + アニメを GVRAM 一括管理する**全部入り**総合描画 | [examples/chip/README.md](examples/chip/README.md) |
 | `TILESPR.LIB` | TILELIB + SPRLIB 併用時のページ同期ヘルパー (統合 shim) | [examples/tilespr/](examples/tilespr/) |
 | `UILIB.LIB` | GVRAM に文字・塗り・枠を描く**静的 HUD 専用**レイヤ (両ページ同時書き込み, 256 glyph フォント内蔵) | [examples/ui/README.md](examples/ui/README.md) |
+| `VHDPC.LIB` | VHDpc の I/F カードで**ビデオディスクのプレーヤー**を操作する (x1native 系の環境だけ) | [examples/vhd/README.md](examples/vhd/README.md) |
+| `X1TV.LIB` | テレビやビデオの映像に X1 の画面を重ねる**スーパーインポーズ** (x1native 系の環境だけ) | [examples/vhd/README.md](examples/vhd/README.md) |
 
 各 README が API リファレンス兼チュートリアルを兼ねています。データ
 フォーマット、引数の単位 (4 ドット / キャラクタ / スーパーチップ)、初期化

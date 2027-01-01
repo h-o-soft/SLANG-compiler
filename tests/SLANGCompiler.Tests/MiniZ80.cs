@@ -130,11 +130,28 @@ internal sealed class MiniZ80
         var lines = File.ReadAllLines(Path.Combine(repo, "runtime", file));
         var start = Array.FindIndex(lines, l => Regex.IsMatch(l, $@"^;\s*@name\s+{name}\s*$"));
         Assert.True(start >= 0, $"{file} に {name} が無い");
+        var body = Clean(lines.Skip(start + 1).TakeWhile(l => !Regex.IsMatch(l, @"^;\s*@name\s")));
+        Assert.NotEmpty(body);
+        return body;
+    }
+
+    /// <summary>include/&lt;file&gt; の、いちばん長い `#ASM`〜`#END` の中身。整え方は <see cref="Routine"/> と同じ</summary>
+    public static List<string> IncludeAsm(string repo, string file)
+    {
+        var text = File.ReadAllText(Path.Combine(repo, "include", file)).Replace("\r", "");
+        var body = Regex.Matches(text, @"(?ms)^#ASM\n(.*?)^#END$")
+            .Select(m => Clean(m.Groups[1].Value.Split('\n')))
+            .MaxBy(b => b.Count);
+        Assert.True(body is { Count: > 0 }, $"{file} に #ASM が無い");
+        return body!;
+    }
+
+    private static List<string> Clean(IEnumerable<string> lines)
+    {
         var body = new List<string>();
-        for (var i = start + 1; i < lines.Length; i++)
+        foreach (var line in lines)
         {
-            if (Regex.IsMatch(lines[i], @"^;\s*@name\s")) break;
-            var l = lines[i];
+            var l = line;
             var c = CommentStart(l);
             if (c >= 0) l = l[..c];
             l = LowerOutsideQuotes(Regex.Replace(l.Trim(), @"\s+", " "));
@@ -146,7 +163,6 @@ internal sealed class MiniZ80
             }
             if (l != "") body.Add(l);
         }
-        Assert.NotEmpty(body);
         return body;
     }
 
@@ -357,6 +373,7 @@ internal sealed class MiniZ80
             }
             switch (op)
             {
+                case "reti" when arg == "":
                 case "ret" when arg == "" || Cond(arg):
                     if (depth > 0) { pc = Pop(); depth--; break; }
                     Assert.True(SP == sp0, $"RET{(arg == "" ? "" : " " + arg)} のとき SP が ${SP:X4} (呼んだときは ${sp0:X4})");

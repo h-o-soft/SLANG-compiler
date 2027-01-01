@@ -1,0 +1,531 @@
+///
+/// VHDPC.LIB — VHDpc (I/F カード VO-20PS) でビデオディスクのプレーヤーを操作する
+///
+/// 対象: x1native・x1native_slfs・x1native_hufs
+///
+/// IF VHD_INIT() THEN ...;          // 0 以外なら使えない
+/// VHD_SEND("H01\N");               // コンピューターからの操作を有効にする
+/// VHD_SEARCH(1000);                // 1000 ページから再生する
+/// LOOP {
+///   VSYNC(1);
+///   CASE VHD_POLL() {              // 1 フレームに 1 回呼ぶ
+///     VHD_READY: ...               // サーチが終わった
+///     VHD_PAGE:  ... VHD_NOW() ... // 新しいページが届いた
+///   }
+/// }
+///
+/// - 受信に割り込みを使う。1 バイトを約 1ms のうちに読むので、割り込みを長く止める VSYNC1 とは一緒に使えない。VSYNC を使う
+/// - 割り込みベクタテーブルの $FF62・$FF63 を使う。プログラムとワークは $FF61 までに収める
+/// - 問い合わせのコマンド (R) は VHD_POLL が送る。VHD_SEND は、R を含む文字列を送らない
+/// - 中で使う名前は VHDL_ で始まる。利用者の名前には使わない
+///
+
+// VHD_POLL の戻り値
+CONST VHD_NONE  = 0;   // 変化なし
+CONST VHD_PAGE  = 1;   // 新しいページが届いた (VHD_NOW)
+CONST VHD_READY = 2;   // サーチが終わった
+CONST VHD_FAIL  = 3;   // サーチに失敗したか、始まったことを確かめられない
+CONST VHD_LOST  = 4;   // 30 回呼ぶ間、答えがない。次に呼ぶと聞き直す
+
+// VHD_INIT(): 初期化して割り込みを許可する。
+//   0 = 成功、1 = I/F カードがない、2 = プログラムかワークが $FF62 に届いている
+MACHINE VHD_INIT(0): VHDL_INIT;
+
+// VHD_SEND(str): コマンドを送る。行の終わりは "\N"。1 文字に約 1ms かかる。0 = 成功、$FFFF = 送れないか、R があるか、\N で終わらない
+MACHINE VHD_SEND(1): VHDL_USER;
+
+// VHD_SEARCH(page): page (0〜53999) へサーチして再生する。0 = 成功、$FFFF = 範囲の外か、送れない
+MACHINE VHD_SEARCH(1): VHDL_SEARCH;
+
+// VHD_POLL(): 問い合わせと受け取りを進める。サーチが終わるまで、ページは返さない
+MACHINE VHD_POLL(0): VHDL_POLL;
+
+// 最後に届いたページと状態 (状態はサーチの間だけ聞く)
+MACHINE VHD_NOW(0): VHDL_GETNOW;
+MACHINE VHD_STAT(0): VHDL_GETSTAT;
+
+#IF OS_TYPE != 4
+#ASM
+#error "VHDPC.LIB supports x1native, x1native_slfs and x1native_hufs only"
+#END
+#END
+
+#ASM
+VHDL_INIT:
+  LD    DE,SLANG_PROG_END ; WORK でワークを別の場所に置けるので、プログラムとワークの両方を調べる
+  CALL  VHDL_FIT
+  RET   C
+  LD    DE,__WORKEND__
+  CALL  VHDL_FIT
+  RET   C
+  LD    BC,$0C01
+  IN    A,(C)             ; カードがなければ $FF
+  INC   A
+  LD    HL,1
+  RET   Z
+  DI
+  LD    HL,VHDL_ISR
+  LD    ($FF62),HL        ; 受信の割り込みのベクタ ($62)。I=$FF は SLANGINIT が設定している
+  XOR   A
+  LD    (VHDL_LEN),A
+  LD    (VHDL_WAIT),A
+  LD    (VHDL_SEEK),A
+  LD    (VHDL_DROP),A
+  LD    (VHDL_CUT),A
+  LD    (VHDL_STATUS),A
+  LD    H,A
+  LD    L,A
+  LD    (VHDL_PAGENO),HL
+  LD    BC,$0C09          ; シリアルを選ぶ
+  OUT   (C),A
+  LD    C,$05             ; 送信の割り込みを禁止する
+  OUT   (C),A
+  INC   C                 ; 受信の割り込みを許可する
+  OUT   (C),A
+  LD    HL,VHDL_SETUP     ; 8251 を 8 ビット・パリティなし・ストップ 1 にする
+  LD    E,6
+  LD    C,$01
+VHDL_INIT1:
+  LD    A,(HL)
+  OUT   (C),A
+  INC   HL
+  DEC   E
+  JR    NZ,VHDL_INIT1
+  LD    C,$03             ; 前の割り込みの処理が終わったことを通知する
+  XOR   A
+  OUT   (C),A
+  EI
+  LD    HL,0
+  RET
+; DE (終わりの次の番地) が $FF62 を越えていれば CF=1。HL = 2
+VHDL_FIT:
+  LD    HL,$FF62
+  OR    A
+  SBC   HL,DE
+  LD    HL,2
+  RET
+VHDL_SETUP:
+  DB    $37,$37,$37,$40,$4E,$37
+
+; VHD_SEND。問い合わせ (R) は VHD_POLL と混ざるので、どこかに R がある文字列は送らない (: や改行でつないだ物も防ぐ)。
+; 改行で終わらない文字列も、次に送る物とつながるので送らない
+VHDL_USER:
+  PUSH  HL
+  LD    E,0
+VHDL_USER1:
+  LD    A,(HL)
+  OR    A
+  JR    Z,VHDL_USER2
+  LD    E,A
+  INC   HL
+  AND   $DF               ; 小文字も見る
+  CP    $52
+  JR    NZ,VHDL_USER1
+  LD    E,A
+VHDL_USER2:
+  POP   HL
+  LD    A,E               ; 終わりの字。R があれば R
+  CP    $0D
+  JP    NZ,VHDL_SEARCHNG
+  CALL  VHDL_SEND
+  LD    A,H
+  OR    A
+  RET   Z
+; 送信が途中で失敗した。残った分が別のサーチとして働きうるので、待っているサーチは次の VHD_POLL で失敗にする
+VHDL_ABORT:
+  LD    A,(VHDL_SEEK)
+  OR    A
+  RET   Z
+  LD    (VHDL_SEEN),A
+  LD    HL,1500
+  LD    (VHDL_COUNT),HL
+  XOR   A
+  LD    (VHDL_DROP),A
+  LD    HL,$FFFF
+  RET
+; HL = 0 で終わる文字列。1 文字ごとに約 2ms 待って書けなければ、やめて $FFFF を返す
+VHDL_SEND:
+  LD    A,(VHDL_CUT)
+  OR    A
+  JR    Z,VHDL_SEND1
+  LD    E,$18             ; 前に途中で送れなくなった。CAN と CR で、プレーヤーに残っている分を片付ける
+  CALL  VHDL_PUT
+  JR    C,VHDL_SENDNG
+  LD    E,$0D
+  CALL  VHDL_PUT
+  JR    C,VHDL_SENDNG
+  XOR   A
+  LD    (VHDL_CUT),A
+VHDL_SEND1:
+  LD    A,(HL)
+  OR    A
+  JR    Z,VHDL_SENDOK
+  LD    E,A
+  CALL  VHDL_PUT
+  JR    C,VHDL_SENDNG
+  INC   HL
+  JR    VHDL_SEND1
+VHDL_SENDNG:
+  LD    A,1
+  LD    (VHDL_CUT),A
+  LD    HL,$FFFF
+  RET
+VHDL_SENDOK:
+  LD    HL,0
+  RET
+; E を送る。書けなければ CF=1
+VHDL_PUT:
+  LD    D,0
+VHDL_PUT1:
+  LD    BC,$0C01
+  IN    A,(C)
+  RRCA                    ; TxRDY
+  JR    C,VHDL_PUT2
+  DEC   D
+  JR    NZ,VHDL_PUT1
+  SCF
+  RET
+VHDL_PUT2:
+  LD    C,$00
+  LD    A,E
+  OUT   (C),A
+  OR    A
+  RET
+
+VHDL_SEARCH:
+  LD    DE,54000
+  OR    A
+  SBC   HL,DE
+  JR    NC,VHDL_SEARCHNG
+  ADD   HL,DE
+  LD    DE,10000
+  CALL  VHDL_DIGIT
+  LD    (VHDL_GCMD1),A
+  LD    DE,1000
+  CALL  VHDL_DIGIT
+  LD    (VHDL_GCMD2),A
+  LD    DE,100
+  CALL  VHDL_DIGIT
+  LD    (VHDL_GCMD3),A
+  LD    DE,10
+  CALL  VHDL_DIGIT
+  LD    (VHDL_GCMD4),A
+  LD    A,L
+  ADD   A,$30
+  LD    (VHDL_GCMD5),A
+  LD    HL,VHDL_GCMD
+  CALL  VHDL_SEND
+  LD    A,H
+  OR    A
+  JP    NZ,VHDL_ABORT
+  LD    (VHDL_SEEN),A
+  LD    (VHDL_COUNT),HL
+  INC   A
+  LD    (VHDL_SEEK),A
+  LD    A,(VHDL_WAIT)     ; 待っている答えはサーチの前のものなので、届いても使わない
+  LD    (VHDL_DROP),A
+  RET
+VHDL_SEARCHNG:
+  LD    HL,$FFFF
+  RET
+; HL を DE で割った商の数字を A に、余りを HL に返す
+VHDL_DIGIT:
+  LD    A,$2F
+VHDL_DIGIT1:
+  INC   A
+  OR    A
+  SBC   HL,DE
+  JR    NC,VHDL_DIGIT1
+  ADD   HL,DE
+  RET
+
+VHDL_POLL:
+  LD    A,(VHDL_SEEK)
+  OR    A
+  JR    Z,VHDL_POLL1
+  LD    A,(VHDL_DROP)
+  OR    A
+  JR    NZ,VHDL_POLL1
+  LD    HL,(VHDL_COUNT)   ; サーチの状態を聞き始めてから呼ばれた回数
+  INC   HL
+  LD    (VHDL_COUNT),HL
+  LD    DE,90             ; サーチ中 ($0C) を見ないまま待つ回数
+  LD    A,(VHDL_SEEN)
+  OR    A
+  JR    Z,VHDL_POLL0
+  LD    DE,1500           ; 全部で待つ回数
+VHDL_POLL0:
+  SBC   HL,DE
+  JP    NC,VHDL_SEEKNG
+VHDL_POLL1:
+  LD    A,(VHDL_WAIT)
+  OR    A
+  JR    NZ,VHDL_POLL3
+  LD    (VHDL_LEN),A      ; 前の答えの残りを捨てる
+  LD    (VHDL_LAST),A
+  LD    (VHDL_STALL),A
+  LD    A,30
+  LD    (VHDL_WAIT),A
+  LD    HL,VHDL_ASKPAGE
+  LD    A,(VHDL_SEEK)
+  OR    A
+  JR    Z,VHDL_POLL2
+  LD    HL,VHDL_ASKSTAT
+VHDL_POLL2:
+  CALL  VHDL_SEND         ; 送れなければ答えが届かず、VHD_LOST になる
+VHDL_IDLE:
+  LD    HL,0
+  RET
+VHDL_POLL3:
+  DEC   A
+  LD    (VHDL_WAIT),A
+  LD    E,A
+  LD    A,(VHDL_LEN)
+  CP    7
+  JR    NC,VHDL_GOT
+  LD    HL,VHDL_LAST      ; 途中まで届いて 2 回続けて増えなければ、途切れたとみなして聞き直す
+  OR    A
+  JR    Z,VHDL_POLL4
+  CP    (HL)
+  JR    NZ,VHDL_POLL4
+  LD    HL,VHDL_STALL
+  INC   (HL)
+  LD    A,(HL)
+  CP    2
+  JR    NC,VHDL_DROPPED
+  JR    VHDL_POLL5
+VHDL_POLL4:
+  LD    (HL),A
+  XOR   A
+  LD    (VHDL_STALL),A
+VHDL_POLL5:
+  LD    A,E
+  OR    A
+  JR    NZ,VHDL_IDLE
+  LD    A,(VHDL_DROP)
+  OR    A
+  JR    NZ,VHDL_DROPPED
+  LD    HL,4
+  RET
+VHDL_GOT:
+  LD    A,(VHDL_DROP)
+  OR    A
+  JR    Z,VHDL_GOT1
+VHDL_DROPPED:
+  XOR   A
+  LD    (VHDL_DROP),A
+  LD    (VHDL_WAIT),A
+  JR    VHDL_IDLE
+VHDL_GOT1:
+  LD    A,(VHDL_SEEK)
+  OR    A
+  JR    Z,VHDL_GOTPAGE
+  LD    A,(VHDL_RX0)
+  CP    $A8
+  JR    NZ,VHDL_REJECT
+  XOR   A
+  LD    (VHDL_WAIT),A
+  LD    A,(VHDL_RX2)
+  LD    (VHDL_STATUS),A
+  CP    $0E               ; 完了
+  JR    Z,VHDL_SEEKOK
+  CP    $0D               ; 失敗
+  JR    Z,VHDL_SEEKNG
+  JR    NC,VHDL_IDLE
+  CP    $0C               ; サーチ中
+  JR    Z,VHDL_SEEKING
+  LD    A,(VHDL_SEEN)     ; 再生中など。サーチ中を見た後なら、サーチは終わっている
+  OR    A
+  JR    Z,VHDL_IDLE
+VHDL_SEEKOK:
+  LD    HL,2
+  JR    VHDL_SEEKEND
+VHDL_SEEKNG:
+  LD    HL,3
+VHDL_SEEKEND:
+  XOR   A
+  LD    (VHDL_SEEK),A
+  LD    (VHDL_WAIT),A
+  RET
+VHDL_SEEKING:
+  LD    (VHDL_SEEN),A
+  JP    VHDL_IDLE
+VHDL_REJECT:
+  XOR   A                 ; 使えない答え。捨てて、時間切れまで待つ
+  LD    (VHDL_LEN),A
+  LD    A,(VHDL_WAIT)
+  OR    A
+  JP    NZ,VHDL_IDLE
+  LD    HL,4
+  RET
+
+; ページの答え: $A0、01vvvddd、2 桁、2 桁、$80、$80、$80
+VHDL_GOTPAGE:
+  LD    A,(VHDL_RX0)
+  CP    $A0
+  JR    NZ,VHDL_REJECT
+  LD    HL,(VHDL_RX4)
+  LD    DE,$8080
+  OR    A
+  SBC   HL,DE
+  JR    NZ,VHDL_REJECT
+  LD    A,(VHDL_RX6)
+  CP    $80
+  JR    NZ,VHDL_REJECT
+  LD    A,(VHDL_RX1)
+  LD    E,A
+  AND   $C0
+  CP    $40
+  JR    NZ,VHDL_REJECT
+  LD    A,E
+  AND   $07
+  CP    6
+  JR    NC,VHDL_REJECT
+  LD    L,A
+  LD    H,0
+  LD    A,(VHDL_RX2)
+  CALL  VHDL_TWO
+  JR    C,VHDL_REJECT
+  LD    A,(VHDL_RX3)
+  CALL  VHDL_TWO
+  JR    C,VHDL_REJECT
+  LD    DE,54000
+  OR    A
+  SBC   HL,DE
+  JR    NC,VHDL_REJECT
+  ADD   HL,DE
+  LD    (VHDL_PAGENO),HL
+  XOR   A
+  LD    (VHDL_WAIT),A
+  LD    HL,1
+  RET
+; HL = HL * 100 + A の 2 桁 (BCD)。数字でなければ CF=1
+VHDL_TWO:
+  LD    C,A
+  RRCA
+  RRCA
+  RRCA
+  RRCA
+  CALL  VHDL_ONE
+  RET   C
+  LD    A,C
+VHDL_ONE:
+  AND   $0F
+  CP    10
+  CCF
+  RET   C
+  ADD   HL,HL
+  LD    D,H
+  LD    E,L
+  ADD   HL,HL
+  ADD   HL,HL
+  ADD   HL,DE
+  LD    E,A
+  LD    D,0
+  ADD   HL,DE
+  OR    A
+  RET
+
+VHDL_GETNOW:
+  LD    HL,(VHDL_PAGENO)
+  RET
+VHDL_GETSTAT:
+  LD    A,(VHDL_STATUS)
+  LD    L,A
+  LD    H,0
+  RET
+
+; 受信の割り込み。答えの 2 バイト目からは $A0・$A8 にならないので、$A0・$A8 を受けたら答えの先頭として溜め直す
+VHDL_ISR:
+  PUSH  AF
+  PUSH  BC
+  PUSH  DE
+  PUSH  HL
+  LD    BC,$0C00
+  IN    A,(C)
+  LD    E,A
+  LD    A,(VHDL_LEN)
+  CP    7
+  JR    NC,VHDL_ISR3
+  LD    C,A
+  LD    A,E
+  AND   $F7
+  CP    $A0
+  JR    NZ,VHDL_ISR1
+  LD    C,0
+  JR    VHDL_ISR2
+VHDL_ISR1:
+  LD    A,C
+  OR    A
+  JR    Z,VHDL_ISR3
+VHDL_ISR2:
+  LD    B,0
+  LD    HL,VHDL_RX0
+  ADD   HL,BC
+  LD    (HL),E
+  LD    A,C
+  INC   A
+  LD    (VHDL_LEN),A
+VHDL_ISR3:
+  LD    BC,$0C03          ; このカードの割り込みの処理の終わりは、RETI ではなく $0C03 への書き込みで知らせる
+  XOR   A
+  OUT   (C),A
+  POP   HL
+  POP   DE
+  POP   BC
+  POP   AF
+  EI
+  RETI
+
+VHDL_ASKPAGE:
+  DB    $52,$47,$0D,0     ; RG
+VHDL_ASKSTAT:
+  DB    $52,$31,$0D,0     ; R1
+VHDL_GCMD:
+  DB    $47               ; G ページ:P
+VHDL_GCMD1:
+  DB    0
+VHDL_GCMD2:
+  DB    0
+VHDL_GCMD3:
+  DB    0
+VHDL_GCMD4:
+  DB    0
+VHDL_GCMD5:
+  DB    0
+  DB    $3A,$50,$0D,0
+VHDL_LEN:                 ; 溜まったバイト数
+  DB    0
+VHDL_RX0:
+  DB    0
+VHDL_RX1:
+  DB    0
+VHDL_RX2:
+  DB    0
+VHDL_RX3:
+  DB    0
+VHDL_RX4:
+  DB    0,0
+VHDL_RX6:
+  DB    0
+VHDL_WAIT:                ; 答えを待つ残りの回数。0 = 問い合わせを出していない
+  DB    0
+VHDL_LAST:                ; 前に呼ばれたときに溜まっていたバイト数
+  DB    0
+VHDL_STALL:               ; 続けて増えなかった回数
+  DB    0
+VHDL_SEEK:                ; 1 = サーチが終わるのを待っている
+  DB    0
+VHDL_SEEN:                ; 0 以外 = サーチ中の状態を見た
+  DB    0
+VHDL_DROP:                ; 0 以外 = 待っている答えは使わない
+  DB    0
+VHDL_CUT:                 ; 0 以外 = 前の送信が途中で失敗した
+  DB    0
+VHDL_STATUS:
+  DB    0
+VHDL_COUNT:
+  DW    0
+VHDL_PAGENO:
+  DW    0
+#END

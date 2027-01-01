@@ -221,6 +221,42 @@ public class BuildIntegrationTests : IDisposable
         Assert.Single(Regex.Matches(File.ReadAllText(Path.Combine(_tempDir, "chip.ASM")), @"(?m)^MULHLDE:"));
     }
 
+    [SkippableTheory]
+    [InlineData("x1native", "#INCLUDE VHDPC.LIB\n")]
+    [InlineData("x1native", "#INCLUDE X1TV.LIB\n")]
+    [InlineData("x1native", null)]
+    [InlineData("x1native_slfs", null)]
+    [InlineData("x1native_hufs", null)]
+    public void X1VhdLibs_Build(string env, string? include)
+    {
+        // include が null なら、両方を使うサンプルをビルドする
+        Skip.IfNot(File.Exists(_ailz80AsmPath), "AILZ80ASM がない");
+        var slPath = Path.Combine(_tempDir, "vhd.SL");
+        File.WriteAllText(slPath, include == null
+            ? File.ReadAllText(Path.Combine(_projectRoot, "examples", "vhd", "VHDTEST.SL"))
+            : include + "MAIN()\nBEGIN\nEND;\n");
+        var (code, stdout, stderr) = RunSlangbuild(slPath, "-E", env, "-I", Path.Combine(_projectRoot, "include"));
+        Assert.True(code == 0, $"build failed. stdout: {stdout} stderr: {stderr}");
+        Assert.True(File.Exists(Path.Combine(_tempDir, "vhd.bin")), $"bin not produced. stderr: {stderr}");
+    }
+
+    [SkippableTheory]
+    [InlineData("x1", "VHDPC.LIB")]
+    [InlineData("lsx", "VHDPC.LIB")]
+    [InlineData("sosx1", "VHDPC.LIB")]
+    [InlineData("x1", "X1TV.LIB")]
+    [InlineData("lsx", "X1TV.LIB")]
+    [InlineData("sosx1", "X1TV.LIB")]
+    public void X1VhdLibs_StopOnOtherEnvs(string env, string lib)
+    {
+        Skip.IfNot(File.Exists(_ailz80AsmPath), "AILZ80ASM がない");
+        var slPath = Path.Combine(_tempDir, "vhd.SL");
+        File.WriteAllText(slPath, $"#INCLUDE {lib}\nMAIN()\nBEGIN\nEND;\n");
+        var (code, stdout, stderr) = RunSlangbuild(slPath, "-E", env, "-I", Path.Combine(_projectRoot, "include"));
+        Assert.NotEqual(0, code);
+        Assert.Contains($"{lib} supports x1native, x1native_slfs and x1native_hufs only", stdout + stderr);
+    }
+
     [SkippableFact]
     public void AsmCalls_NamespacedRuntime_CoexistsWithUserFunctions()
     {
