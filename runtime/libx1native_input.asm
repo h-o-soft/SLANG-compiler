@@ -27,9 +27,10 @@
 ; @resident shared
 ; @param_count 0
 ; X1 keyboard 1 byte 取得 (= no wait、 押されてなければ A=0)
-; X1_compatible_rom KBHIT 相当
+; X1_compatible_rom KBHIT 相当。ただし KBHIT にある EI・DI は書かない: 割り込みの許可・禁止は、呼んだ側の状態のまま変えない。
+; サブ CPU とのやりとりは $1A01 の bit 5・6 を見て 1 バイトずつ進むので、途中で割り込みが入っても値は失われない
+; (割り込みの処理の中でサブ CPU を使わないことが前提。ランタイムのサウンドドライバはサブ CPU を使わない)
 PUSH BC
-EI
 ; WAIT_80C49_WR: 8255B bit40h が 0 になるまで wait (= sub CPU 書込み可能)
 LD BC, $1A01
 .gk_w1:
@@ -46,7 +47,6 @@ LD BC, $1A01
 IN A, (C)
 AND $40
 JR NZ, .gk_w2
-DI
 ; READ_80C49 ×1: function key (読み捨て)
 LD BC, $1A01
 .gk_r1:
