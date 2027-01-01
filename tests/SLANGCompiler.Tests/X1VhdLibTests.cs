@@ -37,11 +37,12 @@ public class X1VhdLibTests
         /// <summary>答えを変える: (コマンドの通し番号, コマンド, 答え) → (遅れの回数, 値) の並び</summary>
         public Func<int, string, int[], IEnumerable<(int Delay, int Value)>> Reply = (_, _, a) => a.Select(v => (0, v));
 
-        public Player(string repo, int workEnd = 0x3000)
+        public Player(string repo, int workEnd = 0x3000, int progEnd = 0x2000)
         {
             _body = MiniZ80.IncludeAsm(repo, "VHDPC.LIB");
             Cpu = new MiniZ80(Mem) { OnIn = In, OnOut = Out, SP = 0xF000 };
             Cpu.PlaceLabel("__workend__", workEnd);
+            Cpu.PlaceLabel("slang_prog_end", progEnd);
         }
 
         public int Call(string entry, int hl = 0)
@@ -141,11 +142,13 @@ public class X1VhdLibTests
     }
 
     [Theory]
-    [InlineData(0xFF62, 0)]
-    [InlineData(0xFF63, 2)]
-    public void Init_ChecksWorkEnd(int workEnd, int expected)
+    [InlineData(0x2000, 0xFF62, 0)]
+    [InlineData(0x2000, 0xFF63, 2)]
+    [InlineData(0xFF62, 0xC000, 0)]    // WORK でワークを下に置いたプログラム
+    [InlineData(0xFF63, 0xC000, 2)]
+    public void Init_ChecksProgramAndWorkEnd(int progEnd, int workEnd, int expected)
     {
-        var p = new Player(_repo, workEnd);
+        var p = new Player(_repo, workEnd, progEnd);
         Assert.Equal(expected, p.Call("vhdl_init"));
         Assert.Equal(expected == 0, p.Cpu.Iff);
         Assert.Equal(expected == 0, p.Mem[0xFF62] != 0 || p.Mem[0xFF63] != 0);

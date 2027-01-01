@@ -52,11 +52,11 @@ MACHINE VHD_STAT(0): VHDL_GETSTAT;
 
 #ASM
 VHDL_INIT:
-  LD    HL,$FF62
+  LD    DE,SLANG_PROG_END ; WORK でワークを別の場所に置けるので、プログラムとワークの両方を調べる
+  CALL  VHDL_FIT
+  RET   C
   LD    DE,__WORKEND__
-  OR    A
-  SBC   HL,DE             ; ワークの終わりの次の番地が $FF62 までなら使える
-  LD    HL,2
+  CALL  VHDL_FIT
   RET   C
   LD    BC,$0C01
   IN    A,(C)             ; カードがなければ $FF
@@ -96,6 +96,13 @@ VHDL_INIT1:
   OUT   (C),A
   EI
   LD    HL,0
+  RET
+; DE (終わりの次の番地) が $FF62 を越えていれば CF=1。HL = 2
+VHDL_FIT:
+  LD    HL,$FF62
+  OR    A
+  SBC   HL,DE
+  LD    HL,2
   RET
 VHDL_SETUP:
   DB    $37,$37,$37,$40,$4E,$37
