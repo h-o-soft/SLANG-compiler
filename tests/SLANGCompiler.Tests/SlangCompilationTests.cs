@@ -127,6 +127,22 @@ public class SlangCompilationTests : IDisposable
         Assert.StartsWith("; SLANG Shared Symbols (auto-generated)", r.SharedSymbolsInc);
     }
 
+    /// <summary>
+    /// examples/x1pen/SOUND.SL の音の高さの表は、終わりの 0 まで 2 バイトずつ置く
+    /// (% を付けない値は ARRAY WORD でも 1 バイトになり、音の高さが変わって、終わりの 0 も見つからない)
+    /// </summary>
+    [Fact]
+    public void X1PenSound_MelodyIsWordTable()
+    {
+        var (r, log) = Compile("x1", Path.Combine(_repo, "examples", "x1pen", "SOUND.SL"));
+        Assert.True(r.Ok, log);
+        var db = Regex.Match(r.MainAsm!, @"(?m)^_V_MELODY:\s*\n\s*DB\s+(\S+)\s*$");
+        Assert.True(db.Success, "_V_MELODY の表がない");
+        var bytes = db.Groups[1].Value.Split(',').Select(x => Convert.ToInt32(x.TrimStart('$'), 16)).ToArray();
+        var periods = new[] { 478, 426, 379, 358, 319, 284, 253, 239, 0 };
+        Assert.Equal(periods.SelectMany(p => new[] { p & 0xFF, p >> 8 }), bytes);
+    }
+
     [Fact]
     public void SlangVersion_MatchesCliProjectVersion()
     {
